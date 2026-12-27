@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.env*
+.venv/
+node_modules/
+*.log
+*.safetensors
+*.pt
+*.gguf
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+probe*.json
+runs/

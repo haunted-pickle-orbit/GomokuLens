@@ -1,0 +1,66 @@
+# 复现五子棋选项实验
+
+脚本在本地对 4 个棋局各做 2 次前向计算。每局第二次把选项按 C、A、B 的顺序重新标成 A、B、C。比较两次的**落点**，可以检查同一棋局只改选项顺序时，首选是否保持不变。4 个案例适合演示，无法据此估计模型的总体棋力。
+
+## 环境与模型
+
+在项目根目录运行以下命令。建议使用 Python 3.12 和单独的虚拟环境。依赖版本见 [requirements.txt](requirements.txt)。如需 GPU，请使用与设备匹配的 PyTorch 版本。
+
+```sh
+python -m pip install -r experiments/requirements.txt
+python experiments/infer.py --help
+```
+
+实验脚本仅加载本地的 Hugging Face 格式目录和 safetensors 权重。默认读取已缓存的 [Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B/tree/97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3) 固定版本。缓存中没有该版本时，可通过 `--embedding-model` 指定已有的本地模型目录。项目不附带权重，实验不会下载模型或执行仓库提供的自定义模型代码。
+
+默认使用可用的 CUDA 设备，其他情况下使用 CPU。可通过 `--device cpu` 或 `--device cuda` 指定。计算使用 float32、显式注意力、评估模式和完整提示词，不使用聊天模板、采样或 KV 缓存。较大的模型可能需要更多内存。不同硬件和库版本可能导致浮点结果略有差异。
+
+## 运行
+
+每次运行会写入一个新的 JSON 文件。脚本拒绝覆盖已有文件。下面的命令各自独立，输出放在项目目录之外。
+
+```sh
+python experiments/infer.py --output ../runs/original.json
+python experiments/infer.py --rotate 90 --output ../runs/rotated.json
+python experiments/infer.py --mirror --output ../runs/mirrored.json
+python experiments/infer.py --ablate-head 14:3 --output ../runs/ablated.json
+```
+
+如需替换模型，将下方目录名改成已有本地目录。两种参数互斥。
+
+```sh
+python experiments/infer.py --embedding-model ../models/Qwen3-Embedding-0.6B --output ../runs/local-embedding.json
+python experiments/infer.py --causal-model ../models/Qwen3-0.6B --output ../runs/local-causal.json
+```
+
+| 模式 | 从模型取得的分数 |
+|---|---|
+| `embedding` | 将最后一个输入位置的最终隐状态与 A、B、C 三个输入词向量分别作点积。这是给嵌入模型加的教学读出，模型本身没有单独的生成头。 |
+| `causal` | 使用本地稠密 Qwen3 因果语言模型自带的 LM head，取下一 token 完整输出中 A、B、C 的三个 logits。支持标准 Hugging Face 权重布局，拒绝把裸嵌入模型当作生成模型。 |
+
+两种模式都只对这三个分数作 softmax。结果是限定回答为这三个字母时的相对权重，不能解释为胜率、全词表生成概率或其他聊天模型的回答。程序会检查每个选项字母恰好是一个可追加的独立 token。
+
+## 如何做对照
+
+- **交换选项**。每两个相邻对象是一对。把最大 `probs` 对应的下标映射回 `opts` 再比较。例如默认第一个棋局中，J8 在原顺序里是 B，换序后是 C。
+- **改变棋盘方向**。A1 在左上方，横轴 A 至 O，纵轴 1 至 15。`--rotate` 可取 0、90、180、270，方向为顺时针。`--mirror` 交换左右。组合时先旋转再镜像。棋谱和选项坐标一起变换，下棋先后与选项排列保持不变。可以比较两份文件同一下标的首选字母，也可以将坐标逆变换后再对比落点。
+- **干预一个头**。`--ablate-head 14:3` 将第 14 层第 3 个查询头在所有输入位置的加权值输出置零，位置在头拼接后、输出投影 `o_proj` 前。层和头均从 1 开始编号。此操作不改模型文件。被干预层自己的注意力权重在这一步之前已经算完，因此该层的注意力图可以保持不变，后续隐状态和选项分数却可能改变。一次干预的影响只适用于相应输入与读出方式。
+
+## 数据字段
+
+输出是一个依次包含 8 个对象的数组。每两条对应一局，顺序和原始棋谱由 [infer.py](infer.py) 的 `CASES` 定义。
+
+| 字段 | 含义 |
+|---|---|
+| `moves`、`opts`、`prompt` | 黑先白后交替的落子顺序、A/B/C 对应坐标、实际送入分词器的文字 |
+| `tokens`、`ids`、`answerIds` | 输入 token 显示片段与编号、三个回答字母的编号。显示片段可带前导空格。 |
+| `modelType`、`layers`、`heads`、`dim` | 读出方式、采样层号、查询头数量、隐状态维数。默认模型取第 1、14、28 层，共 16 个头、1024 维。其他深度取首层、中间层和末层。 |
+| `attn` | 3 行，每行对应一个采样层。取最后一个输入位置对全部输入 token 的注意力，再对所有查询头求均值。每行之和约为 1。注意力权重本身不能证明某个 token 决定了落子。 |
+| `vectors` | 4 行，每行保留最后一个输入位置的前 24 个维度。首行为初始词向量，其余三行对应采样层，最后一行经过最终归一化。计算选项时使用完整隐状态。 |
+| `logits`、`probs` | 按 A、B、C 排列的原始分数与三选一归一化结果 |
+
+## 结果核对
+
+默认模型的第一局原排列中，A、B、C 分别对应 I7、J8、F7。实测三项约为 0.36042、0.53868、0.10090。屏蔽第 14 层第 3 个查询头后变为 0.38451、0.44176、0.17373，本例首选仍为 J8。8 个输入里共有 2 个的首选因这次干预发生变化。
+
+本项目的示例数据使用嵌入模型。因果语言模型接口使用小型测试配置校验过，所取三项与完整输出中相应位置一致。这里没有报告预训练生成模型的棋力或实验结果。

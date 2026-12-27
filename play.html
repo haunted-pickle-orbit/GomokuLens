@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GomokuLens · 人机对弈</title>
+  <link rel="stylesheet" href="play.css">
+  <script defer src="play.js"></script>
+</head>
+<body>
+<header>
+  <nav>
+    <a class="brand" href="./index.html"><span class="logomark" aria-hidden="true"></span>GomokuLens</a>
+    <a id="home" href="./index.html" data-i="home">决策对照</a>
+    <strong data-i="page" aria-current="page">人机对弈</strong>
+    <a id="language" lang="en" href="./play.html?lang=en">English</a>
+  </nav>
+</header>
+<main>
+  <div class="heading">
+    <div><h1 data-i="heading">与搜索算法对弈</h1><p data-i="rule">你执黑先行。自由五子棋，横、竖或斜向连成五子及以上即胜。</p></div>
+    <button id="restart" data-i="newGame">新对局</button>
+  </div>
+  <div class="layout">
+    <section class="field">
+      <div class="between"><b id="status" aria-live="polite"></b><span id="turn"></span></div>
+      <div class="board-shell">
+        <div id="board" role="group"></div>
+      </div>
+      <div id="previewNote" hidden><span id="line"></span><button id="back" data-i="back">退出预览</button></div>
+      <div class="legend"><span><i class="black"></i><span data-i="human">你 · 黑棋</span></span><span><i class="white"></i><span data-i="machine">搜索 · 白棋</span></span><span><i class="latest"></i><span data-i="last">上一手</span></span></div>
+    </section>
+    <aside>
+      <section>
+        <div class="between"><h2 data-i="method">搜索设置</h2><span class="sub">Minimax</span></div>
+        <div class="filters">
+          <label><span data-i="depth">搜索深度</span><select id="depth">
+            <option value="2" data-i="two">2 层</option>
+            <option value="3" selected data-i="three">3 层</option>
+            <option value="4" data-i="four">4 层</option>
+          </select></label>
+          <label><input type="checkbox" id="prune" checked> <span data-i="pruning">α–β 剪枝</span></label>
+        </div>
+        <div class="actions">
+          <button id="undo" data-i="undo">悔棋</button>
+          <button id="suggest" class="primary">重新分析</button>
+        </div>
+      </section>
+      <section>
+        <div class="between"><h2 data-i="analysis">白棋决策</h2><span class="sub" id="source"></span></div>
+        <dl>
+          <div><dt data-i="nodes">访问节点</dt><dd id="nodes">—</dd></div>
+          <div><dt data-i="cuts">剪枝次数</dt><dd id="cuts">—</dd></div>
+          <div><dt data-i="time">耗时</dt><dd id="time">—</dd></div>
+        </dl>
+        <div id="choices"></div>
+        <p id="hint"></p>
+        <details><summary data-i="how">如何读懂这些分数？</summary><p data-i="explain"></p></details>
+      </section>
+      <section>
+        <div class="between"><h2 data-i="history">棋谱复盘</h2><span id="position" class="sub"></span></div>
+        <div class="replay">
+          <button id="prev" data-i="prev">上一步</button>
+          <input id="scrub" type="range" value="0" min="0" max="0">
+          <button id="next" data-i="next">下一步</button>
+        </div>
+        <div id="history"></div>
+        <p data-i="branch">拖动进度条回看。回到黑方回合落子，或让白棋重新应对，就会改写后续棋谱。</p>
+      </section>
+    </aside>
+  </div>
+</main>
+</body>
+</html>

@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>GomokuLens · 模型与搜索的决策对照</title>
+    <meta
+      name="description"
+      content="Play Gomoku, compare a transformer readout with minimax, and test how reordering choices and rotating the board affect move predictions."
+    />
+    <link rel="stylesheet" href="./lens.css" />
+    <script defer src="./samples.js"></script>
+    <script defer src="./search.js"></script>
+    <script defer src="./lens.js"></script>
+  </head>
+  <body>
+    <header>
+      <nav>
+        <a class="brand" href="./index.html"
+          ><span class="logomark" aria-hidden="true"></span>GomokuLens</a
+        >
+        <strong aria-current="page">决策对照</strong>
+        <a id="play" href="./play.html">人机对弈</a>
+        <a id="lang" href="?lang=en" lang="en">English</a>
+        <a class="github" href="https://github.com/haunted-pickle-orbit/GomokuLens">GitHub ↗</a>
+      </nav>
+    </header>
+    <main id="duel15">
+      <div class="duo tools">
+        <div>
+          <h1>同一盘棋，白棋下在哪？</h1>
+          <p>试下候选点，检查黑棋的反击。换个问法，观察首选是否改变。</p>
+        </div>
+        <div class="viz-row">
+          <select id="d15-scenario" aria-label="棋局 / Position">
+            <option>01　挡住横线</option>
+            <option>02　白棋抢先</option>
+            <option>03　补上斜线</option>
+            <option>04　第一手应对</option>
+          </select>
+          <select id="d15-view" aria-label="变换 / Transform">
+            <option>原始棋盘</option>
+            <option>顺时针 90°</option>
+            <option>左右镜像</option>
+            <option>关闭 L14 · H3</option>
+          </select>
+          <label><input id="d15-swap" type="checkbox" />调换选项顺序</label>
+        </div>
+      </div>
+      <div class="grid">
+        <section class="boardCol">
+          <div class="duo">
+            <span class="title">共同输入</span><span id="d15-n" class="small"></span>
+          </div>
+          <div class="figure"></div>
+          <div class="legend">
+            <b class="ai">○ 模型首选</b><b class="algo">□ 搜索首选</b><span>A / B / C 候选</span>
+          </div>
+          <div id="d15-hist" class="minihead"></div>
+        </section>
+        <section class="flow">
+          <div class="duo ai">
+            <span class="title">模型 · 预测字母</span><span class="coord" id="d15-ai"></span>
+          </div>
+          <div class="minihead" id="d15-modelname"></div>
+          <div class="modelWave">
+            <div class="duo small"><span>提示词末尾</span><span id="d15-num"></span></div>
+            <div class="tok"></div>
+            <div class="arrow">↓　最后一个 Token · 前 24 维</div>
+            <div class="vlist"></div>
+            <div class="arrow">↓　字母得分 → Softmax → 概率</div>
+            <div id="d15-bars"></div>
+            <div class="treefoot">仅在三个候选字母间归一化，数值不代表胜率。</div>
+          </div>
+        </section>
+        <section class="flow">
+          <div class="duo algo">
+            <span class="title">搜索 · 推演应对</span><span class="coord" id="d15-alg"></span>
+          </div>
+          <div class="minihead" id="d15-count"></div>
+          <div class="trace"></div>
+          <div class="treefoot" id="d15-rule"></div>
+        </section>
+      </div>
+      <div class="check">
+        <div class="viz-row" id="d15-try"></div>
+        <div class="reading" aria-live="polite" id="d15-verdict"></div>
+      </div>
+      <div id="d15-comp" class="small"></div>
+      <div class="examine">
+        <section>
+          <div class="duo">
+            <span class="title ai">注意力分布</span>
+            <div class="viz-row" id="d15-layer"></div>
+          </div>
+          <div class="small heatTitle" id="d15-attn"></div>
+          <div class="heat"></div>
+          <div class="minihead" id="d15-top"></div>
+        </section>
+        <section>
+          <div class="duo">
+            <span class="title algo">走完两步，棋局怎么变？</span
+            ><span class="small">白方视角</span>
+          </div>
+          <div class="calcs tall"></div>
+          <div class="small" id="d15-meaning"></div>
+        </section>
+      </div>
+      <details class="details">
+        <summary>原始提示词、模型分数与搜索评分规则</summary>
+        <div class="desc medium" id="d15-raw" lang="zh-CN"></div>
+        <div class="desc medium" id="d15-values"></div>
+        <div class="desc medium">
+          对每个横、竖或斜向的连续五格窗口，如果只有白棋，按棋子数 1、2、3、4 分别加 1、6、36、216
+          分；只有黑棋时扣同样的分。其余窗口记
+          0。成五直接判胜负。白棋限选三个点，黑棋遍历所有空点。同分按列、行升序选点。
+        </div>
+      </details>
+      <details class="details">
+        <summary>载入本地实验数据</summary>
+        <p>
+          使用 experiments/infer.py 生成 8 条记录的 JSON
+          文件。数据仅在当前页面处理，刷新即可恢复内置示例。
+        </p>
+        <input
+          type="file"
+          id="d15-file"
+          accept=".json,application/json"
+          aria-label="实验数据 / Experiment data"
+        />
+        <span id="d15-msg" role="status"></span>
+      </details>
+      <footer class="duo">
+        <span>GomokuLens · v0.1</span
+        ><a href="https://github.com/haunted-pickle-orbit/GomokuLens/tree/main/experiments"
+          >复现实验 ↗</a
+        >
+      </footer>
+    </main>
+  </body>
+</html>
