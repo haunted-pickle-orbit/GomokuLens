@@ -451,3 +451,49 @@
     gap: 15px;
   }
 }
+#to-sweep,
+#qk-sweep {
+  color: #096c61;
+  font-weight: 600;
+}
+#qk-sweep {
+  font-size: 13px;
+  margin-right: 16px;
+}
+#qk-sweep:hover {
+  text-decoration: underline;
+}
+@media (max-width: 972px) {
+  #goto-matrix {
+    display: none;
+  }
+}
+@media (max-width: 815px) {
+  nav .github {
+    display: none;
+  }
+}
+@media (max-width: 650px) {
+  nav strong {
+    display: none;
+  }
+}
+@media (max-width: 455px) {
+  nav {
+    gap: 7px;
+  }
+  nav .brand {
+    font-size: 15px;
+  }
+}
+@media (max-width: 394px) {
+  nav {
+    gap: 6px;
+  }
+  nav .brand {
+    font-size: 14px;
+  }
+  nav .logomark {
+    display: none;
+  }
+}

@@ -76,7 +76,7 @@ const GomokuQKV = (() => {
         <div id="qk-zero" hidden></div>
       </div>
     </div>
-    <div id="qk-links"><button id="qk-copy"></button></div>
+    <div id="qk-links"><a id="qk-sweep" hidden></a><button id="qk-copy"></button></div>
     <details><summary>${T('展开公式与数据来源', 'Formula and data source')}</summary>
       <div class="qk-equation">A = softmax(QKᵀ / √d + M)　 ·　 O = AV</div>
       <p>${T('Q、K、V 从该层的输入分别投影得到。这里的 Q 和 K 已做归一化和旋转位置编码，V 取自值投影。d 是单头维数。位置从 0 开始，未来列 j > i 的遮罩 M 为 −∞，其余为 0。每行分别归一化，输出 O 还要和其他头拼接后再投影。', 'Q, K and V are projections of this layer’s input. Q and K include normalization and rotary position encoding. V comes from the value projection. d is the head width. Positions start at 0. M is −∞ for future keys j > i and 0 elsewhere. Each row is normalized separately. O is concatenated with the other heads before output projection.')}</p>
@@ -489,11 +489,33 @@ const GomokuQKV = (() => {
         T('　（每项先减去行最大值）', '　(scores shifted by the row maximum)'),
     );
   }
+  function linkSweep() {
+    const { view, scene, swap } = state;
+    const link = id('sweep');
+    link.hidden = view !== 0 && view !== 3;
+    if (link.hidden) return;
+    const url = new URL('./sweep.html', location.href);
+    const opts = {
+      p: scene + 1,
+      swap: Number(swap),
+      head: view === 3 ? 3 : head,
+      keep: view === 3 ? 0 : 100,
+    };
+    if (state.layer === 1 && i === vectors.n - 1) opts.dim = dim;
+    if (params.get('lang') === 'en') url.searchParams.set('lang', 'en');
+    for (const [key, value] of Object.entries(opts)) url.searchParams.set(key, value);
+    link.href = url.href;
+    link.textContent = T(
+      '缩放 L14 · H' + opts.head + ' 看落子 →',
+      'Scale L14 · H' + opts.head + ' and see moves →',
+    );
+  }
   function render() {
     const { width, n } = vectors;
     const ablated = state.view === 3 && state.d.layers[state.layer] === 14;
     id('i').value = i;
     id('j').value = j;
+    linkSweep();
     showContext('query-text', i);
     showContext('key-text', j);
     if (paired) {
@@ -575,6 +597,7 @@ const GomokuQKV = (() => {
     dim = x;
     selected = true;
     id('dim').value = dim;
+    linkSweep();
     if (paired) comparison.update(...pairCells, j, dim);
     else contributions();
     state.save();

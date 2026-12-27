@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      name="description"
+      content="Scale one Qwen attention head, replay 21 measured forward passes and see which Gomoku move wins the three-way readout."
+    />
+    <title>GomokuLens · 注意力头干预实验</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23087e70'/%3E%3Ccircle cx='10' cy='10' r='6' fill='white'/%3E%3Ccircle cx='22' cy='22' r='6' fill='%23202d2b'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="./lens.css" />
+    <link rel="stylesheet" href="./sweep.css" />
+    <script defer src="./samples.js"></script>
+    <script defer src="./search.js"></script>
+    <script defer src="./sweep-data.js"></script>
+    <script defer src="./sweep-math.js"></script>
+    <script defer src="./sweep.js"></script>
+  </head>
+  <body>
+    <header>
+      <nav>
+        <a class="brand" href="./index.html"
+          ><span class="logomark" aria-hidden="true"></span>GomokuLens</a
+        >
+        <a id="home" href="./index.html" data-en="Compare">决策对照</a>
+        <a id="play" href="./play.html" data-en="Play">人机对弈</a>
+        <a id="qkvNav" href="./index.html#qkv">QKV</a>
+        <strong aria-current="page" data-en="Head experiment">干预实验</strong>
+        <a id="lang" href="?lang=en" lang="en">English</a>
+        <a class="github" href="https://github.com/haunted-pickle-orbit/GomokuLens">GitHub ↗</a>
+      </nav>
+    </header>
+    <main>
+      <div class="heading">
+        <div>
+          <h1 data-en="Will White switch moves if we turn down one head?">
+            减弱一个注意力头，白棋会改选吗？
+          </h1>
+          <p data-en="Qwen3-Embedding-0.6B · Layer 14 · 21 recorded runs per setting">
+            Qwen3-Embedding-0.6B　·　第 14 层　·　每组 21 次实测
+          </p>
+        </div>
+        <div class="tools">
+          <select id="case" aria-label="棋局 / Position">
+            <option data-en="01  Block a four">01　挡住横线</option>
+            <option data-en="02  Win in one">02　白棋抢先</option>
+            <option data-en="03  Find the gap">03　补上斜线</option>
+            <option data-en="04  Opening">04　第一手应对</option>
+          </select>
+          <label
+            ><input id="swap" type="checkbox" /><span data-en="Reorder choices"
+              >调换选项顺序</span
+            ></label
+          >
+          <div class="switch" id="heads"><button>H3</button><button>H4</button></div>
+        </div>
+      </div>
+      <section class="lab">
+        <div class="field">
+          <div class="row">
+            <h2 data-en="White to move">白棋落点</h2>
+            <span id="choices"></span>
+          </div>
+          <div id="board"></div>
+          <div class="key">
+            <span data-en="● Model pick">● 模型首选</span
+            ><span data-en="□ Search pick">□ 搜索首选</span
+            ><span data-en="15 × 15 crop">15 路局部</span>
+          </div>
+          <div id="result" role="status"><strong id="move"></strong><span id="why"></span></div>
+          <div class="links"><button id="reply"></button><a id="handoff"></a></div>
+        </div>
+        <div class="panel">
+          <div class="row">
+            <h2 data-en="Three-way probability">三个候选的概率</h2>
+            <div class="tools"><button id="jump"></button><button id="run"></button></div>
+          </div>
+          <div id="legend"></div>
+          <div id="chart"></div>
+          <div class="control">
+            <div class="row">
+              <label for="strength" id="strengthLabel"></label
+              ><output for="strength" id="amount"></output>
+            </div>
+            <div class="scrub">
+              <button id="full" data-en="Full">原始</button>
+              <input type="range" id="strength" value="0" min="0" max="20" step="1" />
+              <button id="off" data-en="Zero">关闭</button>
+            </div>
+            <p id="transition"></p>
+            <div id="compactMove"></div>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th data-en="Move">候选</th>
+                <th data-en="Full">原始</th>
+                <th data-en="Current">当前</th>
+                <th data-en="Δ (pp)">变化（百分点）</th>
+                <th data-en="Logit">当前分数</th>
+              </tr>
+            </thead>
+            <tbody id="rows"></tbody>
+          </table>
+          <p
+            class="small"
+            data-en="Normalized over A/B/C only. These probabilities do not measure wins. Lines connect measured points."
+          >
+            仅在 A、B、C 间归一化，概率不代表胜率。连线只连接实测点。
+          </p>
+        </div>
+        <div class="vector">
+          <div class="row">
+            <h2 id="signal"></h2>
+            <a id="source"></a>
+          </div>
+          <div id="signalPlot">
+            <canvas id="bars" width="2048" height="116" aria-hidden="true"></canvas>
+            <label
+              ><span data-en="Index">维度</span
+              ><input id="dim" type="range" min="0" max="127" value="0" /><output
+                id="dimNum"
+              ></output
+            ></label>
+          </div>
+          <div class="row">
+            <span id="formula"></span
+            ><span
+              class="small"
+              data-en="Gray shows the original. Purple shows the scaled output before projection."
+              >灰色为原始值，紫色为缩放后送入输出投影的值。</span
+            >
+          </div>
+        </div>
+      </section>
+      <section class="overview">
+        <div class="row">
+          <h2 data-en="Which inputs change the pick?">哪些输入会改变首选？</h2>
+          <div class="tools">
+            <button id="share" data-en="Copy link">复制实验链接</button
+            ><button id="export" data-en="This series · CSV ↓">本组数据 CSV ↓</button>
+          </div>
+        </div>
+        <p id="summary"></p>
+        <div id="cases"></div>
+      </section>
+      <details>
+        <summary data-en="How the experiment works">这个实验是怎么做的？</summary>
+        <p
+          data-en="In each run we multiply one head’s output at every token by the same factor, after attention aggregation and before the output projection. We keep the prompt and other heads at this layer fixed, run the remaining layers and project the final state onto the A/B/C embeddings."
+        >
+          每次只改第 14 层的一个头。所有词元完成 V
+          的加权求和后，在输出投影前给这个头的向量乘同一系数。提示词和该层其他头保持不变。继续运行后续层，再将末词的最终状态投影到
+          A、B、C 的词向量上。
+        </p>
+        <p
+          data-en="The slider replays recorded full forward passes in 5% increments. A change between adjacent points does not locate a precise threshold. The QKV page shows the unscaled head and can mask a single key in one row. That local calculation does not rerun the model."
+        >
+          拖动滑块回放完整模型的实测结果，采样间隔为 5
+          个百分点。相邻两点首选不同，只能定位变化区间。QKV
+          页展示缩放前的头输出，其中的单词元遮罩只重算一行。
+        </p>
+        <p
+          data-en="Search evaluates the same three white moves against all legal black replies using the two-ply lab rules. It is independent of the intervention. These four positions cannot establish general playing strength."
+        >
+          搜索使用决策对照页的两步规则。白棋只选三个候选点，黑棋遍历合法应手。搜索结果独立于模型干预。四个局面无法衡量模型的整体棋力。
+        </p>
+      </details>
+      <footer class="row">
+        <span>GomokuLens · v0.5</span
+        ><a
+          href="https://github.com/haunted-pickle-orbit/GomokuLens/tree/main/experiments"
+          data-en="Reproduce ↗"
+          >复现实验 ↗</a
+        >
+      </footer>
+    </main>
+  </body>
+</html>

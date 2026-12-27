@@ -85,6 +85,29 @@ $
 node --test tests/head-compare.test.cjs
 ```
 
+## 注意力头输出干预
+
+[进入实验](https://haunted-pickle-orbit.github.io/GomokuLens/sweep.html?p=2&swap=0&head=4&keep=60)。在第 14 层一次只缩放 H3 或 H4 中的一个头。该头完成注意力加权求和后，把所有词元的头输出乘以保留比例，再送入输出投影。提示词、模型权重和该层其他头的输入保持不变。每个采样点都会执行完整模型前向计算，后续各层可随干预发生变化。
+
+[采集脚本](sweep.py)默认读取上文固定版本的本机缓存。需要复现时，在仓库根目录运行以下命令，指定一个尚不存在的输出文件。
+
+```sh
+python -B experiments/sweep.py --output runs/sweep-data.js
+node --test tests/sweep.test.cjs
+python -B -m unittest experiments.test_sweep
+```
+
+- 4 个原始棋局 × 2 种顺序 × 2 个注意力头 × 21 档比例，一共 336 次推理。保留比例从 0% 到 100%，间隔 5 个百分点。100% 对应未干预的模型，0% 对应将该头完全置零。
+- [网页数据](../sweep-data.js)按原始组 8 条提示词的顺序排列。每个头保存缩放前末词的 128 维输出、逐档的三个分数和三选一概率。缩放前的向量可以通过原始 QKV 独立计算。重复生成的数据写入 `runs/`，上面的单测读取仓库中的内置数据。
+- 本次 float32 采集的 H3 和 H4 100% 端点、H3 0% 端点均与已有对应样本的分数和概率一致。浏览器使用保存的实测点，连线只辅助阅读。首选不同的相邻点限定变化区间，不能凭此确定精确阈值。
+
+| 固定条件 | 较高保留比例 | 较低保留比例 | 战术结果 |
+|---|---|---|---|
+| [第二局原顺序 H4](https://haunted-pickle-orbit.github.io/GomokuLens/sweep.html?p=2&swap=0&head=4&keep=60) | 65% 选 F8 | 60% 选 K7 | 白棋立即连五 |
+| [第一局原顺序 H4](https://haunted-pickle-orbit.github.io/GomokuLens/sweep.html?p=1&swap=0&head=4&keep=65) | 70% 选 J8 | 65% 选 I7 | 黑棋可在 J8 连五 |
+
+在 8 条输入中，减弱 H3 时有 2 条出现首选变化，减弱 H4 时有 4 条。两种选项顺序对应相同棋局，样本量有限，不能据此判定某个头总会改善棋力。实验页使用预录模型结果和实时两步搜索。QKV 页的单词元遮罩实验只在当前查询行重新归一化，两种操作对模型的影响范围不同。
+
 ## 运行
 
 每次运行会写入一个新的 JSON 文件。脚本拒绝覆盖已有文件。下面的命令各自独立，输出放在项目目录之外。

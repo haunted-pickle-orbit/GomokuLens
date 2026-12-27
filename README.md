@@ -6,7 +6,9 @@
 
 ![A letter probe prefers F7. Minimax finds that Black can immediately win at J8.](docs/compare.png)
 
-**v0.4** · [Compare heads](https://haunted-pickle-orbit.github.io/GomokuLens/?lang=en&pair=1&qi=69&kj=0&dim=51&layer=1&omit=1#qkv) · [双头遮罩实验](https://haunted-pickle-orbit.github.io/GomokuLens/?pair=1&qi=69&kj=0&dim=51&layer=1&omit=1#qkv) · [Inspect Q, K and V](https://haunted-pickle-orbit.github.io/GomokuLens/?lang=en#qkv) · [中文 QKV 实验](https://haunted-pickle-orbit.github.io/GomokuLens/#qkv) · [Explore all 32 runs](https://haunted-pickle-orbit.github.io/GomokuLens/?lang=en#results) · [Take over as Black after F7](https://haunted-pickle-orbit.github.io/GomokuLens/play.html?lang=en&moves=F8,E8,G8,G7,H8,H7,I8,F7) · [Run a local Qwen opponent](experiments/LIVE.md)
+**v0.5** · [Scale a head](https://haunted-pickle-orbit.github.io/GomokuLens/sweep.html?lang=en&p=2&swap=0&head=4&keep=60) · [注意力头干预实验](https://haunted-pickle-orbit.github.io/GomokuLens/sweep.html?p=2&swap=0&head=4&keep=60)
+
+[Compare heads](https://haunted-pickle-orbit.github.io/GomokuLens/?lang=en&pair=1&qi=69&kj=0&dim=51&layer=1&omit=1#qkv) · [双头遮罩实验](https://haunted-pickle-orbit.github.io/GomokuLens/?pair=1&qi=69&kj=0&dim=51&layer=1&omit=1#qkv) · [Inspect Q, K and V](https://haunted-pickle-orbit.github.io/GomokuLens/?lang=en#qkv) · [中文 QKV 实验](https://haunted-pickle-orbit.github.io/GomokuLens/#qkv) · [Explore all 32 runs](https://haunted-pickle-orbit.github.io/GomokuLens/?lang=en#results) · [Take over as Black after F7](https://haunted-pickle-orbit.github.io/GomokuLens/play.html?lang=en&moves=F8,E8,G8,G7,H8,H7,I8,F7) · [Run a local Qwen opponent](experiments/LIVE.md)
 
 ## Try it in 30 seconds
 
@@ -16,6 +18,14 @@
 4. Rotate or mirror the position, or [switch off one attention head](https://haunted-pickle-orbit.github.io/GomokuLens/?lang=en&p=2&swap=0&view=3). Compare the selected points in the original coordinates.
 
 **Offline:** download the [source ZIP](https://github.com/haunted-pickle-orbit/GomokuLens/archive/refs/heads/main.zip), extract it and open `index.html`. No build, account, GPU or API key is needed for the demo. The browser evaluates the search locally and displays recorded model runs. Imported JSON stays in your tab.
+
+## Can turning down a head change the move?
+
+[Open the winning example](https://haunted-pickle-orbit.github.io/GomokuLens/sweep.html?lang=en&p=2&swap=0&head=4&keep=60) and toggle **Before switch** and **After switch**. At 65% retention, layer 14 head 4 leads to F8. At 60%, K7 takes the lead and completes five white stones. [Try a different board](https://haunted-pickle-orbit.github.io/GomokuLens/sweep.html?lang=en&p=1&swap=0&head=4&keep=65). Lowering the same head from 70% to 65% loses the only block at J8.
+
+Each dot is a separate model run. The experiment scales one head’s output at every token just before the layer’s output projection, then runs the remaining layers. Across four positions, two option orders and two heads, 6 of 16 series change the preferred move at least once. These examples do not establish a general effect on playing strength.
+
+Select a chart point to inspect its scores, show the best search reply or play on as Black. Click a dimension of the output strip to trace its original QKV calculation. Download all 21 samples for a series as CSV. [Reproduction and interpretation](experiments/README.md#注意力头输出干预).
 
 ## Follow one attention weight
 
@@ -66,6 +76,7 @@ The bundled data is a **constrained embedding probe**, not a chat model’s priv
 - **决策对照**可以逐步演示分歧，点击词元观察不同层的注意力变化。可切换四个棋局、旋转、镜像和注意力头干预。首选落点会映射回原棋盘，便于比较。
 - **[QKV 交互图](https://haunted-pickle-orbit.github.io/GomokuLens/#qkv)** 可点选矩阵的行和列，核对 128 维向量的点积、缩放、因果遮罩、Softmax 权重和 V 的加权和。切换 H3 和 H4，可以固定 K、V，只观察不同 Q 带来的变化。
 - **[双头对比](https://haunted-pickle-orbit.github.io/GomokuLens/?pair=1&qi=69&kj=0&dim=51&layer=1&omit=1#qkv)** 把 H3 和 H4 画在相同刻度上。选中「五」并遮掉它，观察两个头的输出如何向不同方向变化。切换到「对输出的贡献」可查看每个词元的正负贡献。
+- **[干预实验](https://haunted-pickle-orbit.github.io/GomokuLens/sweep.html?p=2&swap=0&head=4&keep=60)** 可以拖动滑块改变一个注意力头的输出保留比例，逐档回放完整模型实测结果，观察首选和棋局的变化。点击「回到改选前」和「跳到改选点」比较相邻的两个采样点。[再看漏防的例子](https://haunted-pickle-orbit.github.io/GomokuLens/sweep.html?p=1&swap=0&head=4&keep=65)。
 - **人机对弈**可调深度、开关剪枝，查看候选路线，退回历史局面重新落子。
 - **本地实验**支持用自己的稠密 Qwen3 生成模型计算三个候选字母的分数，在页面底部导入实验文件。内置样本来自嵌入版，三选一概率不等于胜率。
 
@@ -85,7 +96,7 @@ python experiments/infer.py --causal-model ../models/Qwen3-0.6B --output runs/lo
 Open **Import a local experiment** to inspect the resulting eight records. For the bundled embedding experiment, use the pinned checkpoint described in the guide. Test the JavaScript implementation with Node.js 20+.
 
 ```sh
-node --test tests/lens.test.cjs tests/play.test.cjs tests/lab.test.cjs tests/qkv.test.cjs tests/head-compare.test.cjs
+node --test tests/lens.test.cjs tests/play.test.cjs tests/lab.test.cjs tests/qkv.test.cjs tests/head-compare.test.cjs tests/sweep.test.cjs
 python -B -m unittest discover -s experiments
 python experiments/compare.py --csv runs-summary.csv
 ```

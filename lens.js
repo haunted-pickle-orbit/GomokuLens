@@ -12,6 +12,7 @@
   const english = {
     '关闭 L14 · H3': 'Ablate L14 · H3',
     决策对照: 'Compare',
+    干预实验: 'Head experiment',
     人机对弈: 'Play',
     '同一盘棋，白棋下在哪？': 'One board. Where should White play?',
     '试下候选点，检查黑棋的反击。换个问法，观察首选是否改变。':
@@ -58,6 +59,7 @@
     document.getElementById('lang').textContent = '中文';
     document.getElementById('lang').lang = 'zh-CN';
     document.getElementById('play').href = './play.html?lang=en';
+    document.getElementById('to-sweep').href = './sweep.html?lang=en';
   }
   const safe = (t) =>
     String(t)

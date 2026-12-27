@@ -95,7 +95,9 @@ class TestServer(unittest.TestCase):
                     "/qkv-data/32.js", "/qkv-data/1.js", "/qkv-data/01.json",
                     "/qkv-data/../samples.js", "/qkv-data/%2e%2e/samples.js"]:
             self.assertEqual(self.send(path=url)[0], 404)
-        for name in ("qkv.js", "qkv.css", "qkv-math.js", "qkv-compare.css", "qkv-compare.js", "qkv-data/00.js", "qkv-data/31.js"):
+        for name in ("qkv.js", "qkv.css", "qkv-math.js", "qkv-compare.css", "qkv-compare.js",
+                     "qkv-data/00.js", "qkv-data/31.js", "sweep.html", "sweep.css",
+                     "sweep.js", "sweep-data.js", "sweep-math.js"):
             file = live.ROOT / name
             if file.is_file():
                 self.assertEqual(self.send(path="/" + name), (200, file.read_bytes()))

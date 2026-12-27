@@ -1,0 +1,505 @@
+// A recorded intervention is selected by input, head and retention. No interpolated predictions.
+(() => {
+  'use strict';
+  const id = (name) => document.getElementById(name);
+  const set = (name, text) => {
+    id(name).textContent = text;
+  };
+  const params = new URLSearchParams(location.search);
+  const en = params.get('lang') === 'en',
+    T = (zh, english) => (en ? english : zh);
+  if (en) {
+    document.documentElement.lang = 'en';
+    document.title = 'GomokuLens · Attention head experiment';
+    document.querySelectorAll('[data-en]').forEach((el) => (el.textContent = el.dataset.en));
+    set('lang', '中文');
+    id('lang').lang = 'zh-CN';
+    id('play').href = './play.html?lang=en';
+  }
+  const data = GomokuSweepData;
+  const samples = GomokuSamples[0];
+  const { search, bestOf, key, WIN } = GomokuSearch;
+  const groups = samples.map((sample, k) =>
+    [3, 4].map((h) => GomokuSweepMath.series(data, sample, k, h)),
+  );
+  const names = ['A', 'B', 'C'],
+    colors = ['#6848bd', '#007e82', '#bd5117'];
+  const pct = (x) => (100 * x).toFixed(2) + '%';
+  const fmt = (x) => (x === 0 ? '0' : Math.abs(x) < 0.0001 ? x.toExponential(2) : x.toFixed(5));
+  const num = (name, n, fallback) => {
+    const x = Number(params.get(name));
+    return params.has(name) && Number.isInteger(x) && x >= 0 && x < n ? x : fallback;
+  };
+  let index = 2 * (Math.max(1, num('p', 5, 2)) - 1) + Number(params.get('swap') === '1');
+  let head = num('head', 5, 4) === 3 ? 3 : 4;
+  let step = data.scale.indexOf(num('keep', 101, 100));
+  if (step < 0) step = 20;
+  let dim = num('dim', 128, -1),
+    sample,
+    run,
+    rows,
+    optimal,
+    timer,
+    withReply = false;
+  function homeUrl() {
+    const url = new URL('./index.html', location.href);
+    if (en) url.searchParams.set('lang', 'en');
+    url.searchParams.set('p', 1 + Math.floor(index / 2));
+    url.searchParams.set('swap', index % 2);
+    return url;
+  }
+  function sync() {
+    const url = new URL(location.href);
+    const fields = {
+      p: 1 + Math.floor(index / 2),
+      swap: index % 2,
+      head,
+      keep: run.points[step].scale,
+      dim,
+      reply: withReply ? 1 : 0,
+    };
+    for (const [k, value] of Object.entries(fields)) url.searchParams.set(k, value);
+    if (location.protocol !== 'file:') history.replaceState(null, '', url);
+    const lang = new URL(url);
+    lang.searchParams.set('lang', en ? 'zh' : 'en');
+    id('lang').href = lang.href;
+    const back = homeUrl();
+    id('home').href = back.href;
+    for (const [k, v] of Object.entries({ layer: 1, head, dim, qi: sample.ids.length - 1 }))
+      back.searchParams.set(k, v);
+    back.hash = 'qkv';
+    id('qkvNav').href = id('source').href = back.href;
+    return url;
+  }
+  function stop() {
+    clearInterval(timer);
+    timer = null;
+    set('run', T('▶ 播放干预', '▶ Play sweep'));
+  }
+  function load(k, h, t, keepDimension = false) {
+    stop();
+    index = k;
+    head = h;
+    step = t;
+    sample = samples[index];
+    run = groups[index][head - 3];
+    if (!keepDimension || dim < 0) dim = run.peak;
+    rows = search(sample);
+    optimal = bestOf(rows);
+    id('case').selectedIndex = Math.floor(index / 2);
+    id('swap').checked = Boolean(index % 2);
+    Array.from(id('heads').children).forEach((b, n) =>
+      b.setAttribute('aria-pressed', head === 3 + n),
+    );
+    set('strengthLabel', T('H' + head + ' 输出保留比例', 'H' + head + ' output retained'));
+    set(
+      'signal',
+      T('末词 · 第 14 层 H' + head + ' 的 128 维输出', 'Final token · 128 outputs of L14 H' + head),
+    );
+    set('source', T('追溯原始 QKV ↗', 'Trace original QKV ↗'));
+    set('choices', T('搜索选 ', 'Search picks ') + optimal.s);
+    id('legend').innerHTML = sample.opts
+      .map((move, c) => `<span style="--line:${colors[c]}"><b>${names[c]}</b> ${move}</span>`)
+      .join('');
+    id('cases')
+      .querySelectorAll('button')
+      .forEach((b) => b.setAttribute('aria-pressed', b.dataset.id === index + '-' + head));
+    const flips = run.flips.map((t) => {
+      const lo = run.points[t],
+        hi = run.points[t + 1];
+      return (
+        hi.scale + '% ' + sample.opts[hi.pick] + ' → ' + lo.scale + '% ' + sample.opts[lo.pick]
+      );
+    });
+    id('transition').classList.toggle('has-switch', !!flips.length);
+    set(
+      'transition',
+      flips.length
+        ? T('首选变化区间　', 'Pick changes between samples · ') + flips.join('  /  ')
+        : T('21 个实测点的首选都是 ', 'All 21 measured points select ') +
+            sample.opts[run.points[20].pick],
+    );
+    id('jump').disabled = !flips.length;
+    render();
+  }
+  function render() {
+    const point = run.points[step],
+      base = run.points[20],
+      pick = point.pick;
+    id('strength').value = 20 - step;
+    id('strength').setAttribute('aria-valuetext', point.scale + '%');
+    set('amount', point.scale + '%');
+
+    set(
+      'jump',
+      !run.flips.length
+        ? T('首选未变', 'No switch')
+        : run.flips.includes(step)
+          ? T('回到改选前', 'Before switch')
+          : T('跳到改选点', 'After switch'),
+    );
+    const entry = rows[pick],
+      tie = rows.every((r) => r.v === rows[0].v);
+    const won = entry.now === WIN,
+      lost = entry.v === -WIN;
+    set(
+      'move',
+      T('模型首选　', 'Model pick · ') +
+        (base.pick !== pick ? sample.opts[base.pick] + ' → ' : '') +
+        entry.s,
+    );
+    set(
+      'why',
+      won
+        ? T('白棋下在 ' + entry.s + '，立即连五。', 'White wins immediately at ' + entry.s + '.')
+        : lost
+          ? T(
+              '白棋漏防，黑棋下 ' + entry.reply + ' 即可连五。',
+              'Black can win at ' + entry.reply + ' on the next move.',
+            )
+          : optimal.now === WIN
+            ? T(
+                '白棋错过了在 ' + optimal.s + ' 直接获胜的机会。',
+                'White missed an immediate win at ' + optimal.s + '.',
+              )
+            : tie
+              ? T(
+                  '三个候选的两步评分相同，搜索按坐标选点。',
+                  'The three search scores tie. Coordinate order breaks the tie.',
+                )
+              : T('白棋挡住了黑棋的直接威胁。', 'White blocks the immediate threat.'),
+    );
+    set(
+      'compactMove',
+      T(
+        '当前首选 ' + entry.s + '　·　搜索 ' + optimal.s,
+        'Current pick ' + entry.s + ' · Search ' + optimal.s,
+      ),
+    );
+    id('result').dataset.outcome = won ? 'win' : lost || optimal.now === WIN ? 'miss' : 'other';
+    id('reply').setAttribute('aria-pressed', withReply);
+    set(
+      'reply',
+      withReply
+        ? T('显示候选', 'Show choices')
+        : won
+          ? T('看连五', 'Show win')
+          : T('看黑棋应手', 'Show reply'),
+    );
+    const game = new URL('./play.html', location.href);
+    if (en) game.searchParams.set('lang', 'en');
+    game.searchParams.set('moves', [...sample.moves, entry.s].join(','));
+    id('handoff').href = game.href;
+    set('handoff', won ? T('复盘白胜 ↗', 'Replay win ↗') : T('接手黑棋 ↗', 'Play Black ↗'));
+    id('rows').innerHTML = sample.opts
+      .map((s, c) => {
+        const delta = (point.probs[c] - base.probs[c]) * 100;
+        return `<tr class="${c === pick ? 'picked' : ''}"><th scope="row"><b style="color:${colors[c]}">${names[c]}</b> ${s} ${c === pick ? '●' : ''}</th><td>${pct(base.probs[c])}</td><td>${pct(point.probs[c])}</td><td>${delta > 0 ? '+' : ''}${delta.toFixed(2)}</td><td>${point.logits[c].toFixed(3)}</td></tr>`;
+      })
+      .join('');
+    board(entry, pick);
+    plot();
+    signal();
+    sync();
+  }
+  // The original positions and their two-ply continuations fit in D4..L12.
+  function board(entry, pick) {
+    const xy = (k) => [26 + ((k % 15) - 3) * 34, 26 + (Math.floor(k / 15) - 3) * 34];
+    const circle = (x, y, r, fill) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}"/>`;
+    const label = (x, y, v, size = 11, fill = '#704c2e') =>
+      `<text x="${x}" y="${y + 4}" font-size="${size}" text-anchor="middle" font-weight="600" fill="${fill}">${v}</text>`;
+    let svg = `<svg viewBox="0 0 324 324" role="img" aria-label="${T('模型落点', 'Model move')} ${entry.s}"><defs>
+    <linearGradient id="wood" x2=".8" y2="1"><stop stop-color="#f9e3bb"/><stop offset="1" stop-color="#e8bb7c"/></linearGradient>
+    <radialGradient id="black" cx=".34" cy=".28" r=".7"><stop stop-color="#4e5052"/><stop offset="1" stop-color="#121518"/></radialGradient>
+    <radialGradient id="white" cx=".33" cy=".3" r=".72"><stop stop-color="white"/><stop offset=".8" stop-color="#f8f6f1"/><stop offset="1" stop-color="#dbd9d2"/></radialGradient></defs>
+    <rect width="324" height="324" rx="11" fill="url(#wood)"/>`;
+    for (let l = 0; l < 9; l++) {
+      const p = 26 + l * 34;
+      svg +=
+        `<path d="M26 ${p}H298 M${p} 26 V298" stroke="#926739" stroke-width=".85"/>` +
+        label(p, 10, 'DEFGHIJKL'[l]) +
+        label(12, p, l + 4);
+    }
+    for (const n of [0, 4, 8])
+      for (const m of [0, 4, 8])
+        if ((n === 4) === (m === 4)) svg += circle(26 + n * 34, 26 + m * 34, 2.6, '#6d4e32');
+    function stone(s, white, trial) {
+      const [x, y] = xy(key(s));
+      svg +=
+        circle(x + 0.6, y + 1.6, 14.9, '#63401658') +
+        circle(x, y, 14.6, white ? 'url(#white)' : 'url(#black)');
+      if (trial) svg += label(x, y, white ? '1' : '2', 14, white ? '#302c29' : '#fff');
+    }
+    sample.moves.forEach((s, k) => stone(s, k % 2, false));
+    if (withReply) {
+      stone(entry.s, true, true);
+      if (entry.reply) stone(entry.reply, false, true);
+      if (entry.line) {
+        const [a, b] = xy(entry.line[0]),
+          [x, y] = xy(entry.line[4]);
+        svg += `<path d="M${a} ${b}L${x} ${y}" stroke="#e15426" stroke-width="4" stroke-linecap="round" opacity=".78"/>`;
+      }
+    } else
+      sample.opts.forEach((s, c) => {
+        const [x, y] = xy(key(s));
+        if (s === optimal.s)
+          svg += `<rect x="${x - 15.6}" y="${y - 15.6}" width="31.2" height="31.2" rx="3" stroke="#1a3934" stroke-width="2.2" fill="none"/>`;
+        svg +=
+          circle(x, y, 13, colors[c]) +
+          circle(x, y, 11.4, pick === c ? colors[c] : '#fffaf2') +
+          label(x, y, names[c], 13, pick === c ? 'white' : colors[c]);
+      });
+    id('board').innerHTML = svg + '</svg>';
+  }
+
+  function plot() {
+    const w = Math.max(235, id('chart').clientWidth),
+      h = w < 460 ? 201 : 224;
+    const x = (t) => 39 + ((w - 58) * (20 - t)) / 20;
+    const max = Math.max(...run.points.flatMap((p) => p.probs));
+    const top = max <= 0.5 ? 0.5 : max <= 0.75 ? 0.75 : 1;
+    const y = (p) => 16 + (h - 49) * (1 - p / top);
+    const label = (x, y, text, anchor = 'middle') =>
+      `<text x="${x}" y="${y}" text-anchor="${anchor}" font-size="11.5" fill="#566461">${text}</text>`;
+    let svg = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${T('候选概率随注意力头输出保留比例的变化', 'Option probabilities across recorded output scales')}">`;
+    for (let l = 0; l <= top * 4; l++) {
+      const f = l / 4;
+      svg +=
+        `<path d="M39 ${y(f)}H${w - 19}" stroke="#dce2df" stroke-width="1" />` +
+        label(32, y(f) + 4, 100 * f + '%', 'end');
+    }
+    for (const t of [20, 15, 10, 5, 0]) svg += label(x(t), h - 10, 5 * t + '%');
+    for (const t of run.flips)
+      svg += `<rect x="${x(t + 1)}" y="${y(top)}" width="${x(t) - x(t + 1)}" height="${y(0) - y(top)}" fill="#f3b84b" fill-opacity="0.28"/>`;
+    svg += `<path d="M${x(step)} ${y(top) - 6} V${y(0)}" stroke="#394441" stroke-dasharray="3 3" stroke-width="1.6"/>`;
+    const winner = run.points[step].pick;
+    for (const c of [...[0, 1, 2].filter((x) => x !== winner), winner]) {
+      const color = colors[c];
+      const line = run.points.map((p, t) => x(t) + ',' + y(p.probs[c])).join(' ');
+      svg += `<polyline points="${line}" fill="none" stroke="${color}" stroke-width="2.3" stroke-linejoin="round"/>`;
+      run.points.forEach((p, t) => {
+        const r = step === t ? 4.8 : w < 400 ? 1.6 : 2.25;
+        const shape =
+          c === 0
+            ? `<circle r="${r}"/>`
+            : c === 1
+              ? `<rect x="${-r}" y="${-r}" width="${r * 2}" height="${r * 2}"/>`
+              : `<path d="M0 ${-r * 1.3} L${r * 1.2} ${r} H${-r * 1.2}Z"/>`;
+        svg += `<g transform="translate(${x(t)} ${y(p.probs[c])})" fill="${color}" stroke="white" stroke-width="${step === t ? 1.5 : 0.55}">${shape}</g>`;
+      });
+    }
+    id('chart').innerHTML = svg + '</svg>';
+  }
+  function signal() {
+    const c = id('bars'),
+      ctx = c.getContext('2d'),
+      middle = c.height / 2;
+    const max = Math.abs(run.output[run.peak]) || 1;
+    const ratio = run.points[step].scale / 100;
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.fillStyle = '#cccfcf';
+    ctx.fillRect(0, middle - 1, c.width, 2);
+    run.output.forEach((v, k) => {
+      const h = (-v / max) * (middle - 3);
+      ctx.fillStyle = '#c9ccd1';
+      ctx.fillRect(k * 16 + 2, middle, 12, h);
+      ctx.fillStyle = '#6947bc';
+      ctx.fillRect(k * 16 + 2, middle, 12, h * ratio);
+    });
+    ctx.strokeStyle = '#122b26';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(dim * 16 + 1.5, 2, 13, c.height - 4);
+    id('dim').value = dim;
+    set('dimNum', dim + ' / 127');
+    const v = run.output[dim];
+    set(
+      'formula',
+      'O[' +
+        dim +
+        ']   ' +
+        fmt(v) +
+        ' × ' +
+        ratio.toFixed(2) +
+        ' ≈ ' +
+        fmt(Math.fround(v * Math.fround(ratio))),
+    );
+  }
+  function go(t) {
+    stop();
+    step = Math.min(20, Math.max(0, t));
+    render();
+  }
+  function overview() {
+    const changed = groups.flat().filter((x) => x.flips.length).length;
+    set(
+      'summary',
+      T(
+        '4 个棋局 × 2 种选项顺序 × 2 个头，共 16 组。其中 ' +
+          changed +
+          ' 组出现首选变化。点选格子查看对应实测点。',
+        '4 boards × 2 orders × 2 heads. The pick changes in ' +
+          changed +
+          ' of 16 series. Select a cell to inspect its measurements.',
+      ),
+    );
+    const table = document.createElement('table');
+    const labels = en
+      ? ['Block', 'Win in one', 'Gap', 'Opening']
+      : ['挡横线', '抢先成五', '堵斜线', '开局'];
+    const heading = table.createTHead().insertRow();
+    [T('干预对象', 'Condition'), ...labels].forEach((label) => {
+      const th = document.createElement('th');
+      th.textContent = label;
+      th.scope = 'col';
+      heading.append(th);
+    });
+    const body = table.createTBody();
+    for (const h of [3, 4])
+      for (const swapped of [0, 1]) {
+        const tr = body.insertRow();
+        const th = document.createElement('th');
+        th.textContent = 'H' + h + ' · ' + (swapped ? T('换序', 'Swapped') : T('原序', 'Original'));
+        th.scope = 'row';
+        tr.append(th);
+        for (let k = 0; k < 4; k++) {
+          const i = k * 2 + swapped;
+          const { points, flips } = groups[i][h - 3];
+          const move = (t) => samples[i].opts[points[t].pick];
+          const target = flips[0] ?? 0;
+          const button = document.createElement('button');
+          button.textContent = move(20) + (flips.length ? ' → ' + move(target) : '');
+          button.classList.toggle('changed', flips.length > 0);
+          button.dataset.id = i + '-' + h;
+          button.title = th.textContent + ' · ' + labels[k] + ' · ' + points[target].scale + '%';
+          button.setAttribute('aria-label', button.title + ' ' + button.textContent);
+          button.onclick = () => {
+            withReply = false;
+            load(i, h, target);
+            document.querySelector('main').scrollIntoView({ block: 'start' });
+          };
+          tr.insertCell().append(button);
+        }
+      }
+    id('cases').append(table);
+  }
+  id('run').onclick = () => {
+    if (timer) {
+      stop();
+      return;
+    }
+    if (step === 0) step = 20;
+    else step--;
+    render();
+    if (!step) return;
+    set('run', T('Ⅱ 暂停', 'Ⅱ Pause'));
+    timer = setInterval(() => {
+      step--;
+      render();
+      if (step <= 0) stop();
+    }, 450);
+  };
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) stop();
+  });
+  id('jump').onclick = () => {
+    const t = run.flips[0];
+    if (t !== undefined) go(step === t ? t + 1 : t);
+  };
+  id('strength').oninput = (e) => go(20 - Number(e.target.value));
+  id('full').onclick = () => go(20);
+  id('off').onclick = () => go(0);
+  id('reply').onclick = () => {
+    stop();
+    withReply = !withReply;
+    render();
+  };
+  id('chart').onclick = (e) => {
+    const r = id('chart').getBoundingClientRect();
+    go(20 - Math.round(((e.clientX - r.left - 39) * 20) / (r.width - 58)));
+  };
+  id('case').onchange = (e) => load(e.target.selectedIndex * 2 + (index % 2), head, step);
+  id('swap').onchange = () => load(index ^ 1, head, step);
+  for (const [k, b] of Array.from(id('heads').children).entries())
+    b.onclick = () => load(index, k + 3, step);
+  id('dim').oninput = (e) => {
+    dim = Number(e.target.value);
+    signal();
+    sync();
+  };
+  id('bars').onclick = (e) => {
+    const box = e.target.getBoundingClientRect();
+    dim = Math.max(0, Math.min(127, Math.floor(((e.clientX - box.left) * 128) / box.width)));
+    signal();
+    sync();
+  };
+  id('share').onclick = async () => {
+    stop();
+    const url = sync();
+    const share =
+      location.protocol === 'file:'
+        ? 'https://haunted-pickle-orbit.github.io/GomokuLens/sweep.html' + url.search
+        : url.href;
+    try {
+      await navigator.clipboard.writeText(share);
+      set('share', T('已复制', 'Copied'));
+      setTimeout(() => set('share', T('复制实验链接', 'Copy link')), 1600);
+    } catch {
+      window.prompt(T('复制以下链接', 'Copy this link'), share);
+    }
+  };
+  id('export').onclick = () => {
+    const csv = [
+      [
+        'input',
+        'reordered',
+        'layer',
+        'head',
+        'retained_pct',
+        'A',
+        'B',
+        'C',
+        'logit_A',
+        'logit_B',
+        'logit_C',
+        'prob_A',
+        'prob_B',
+        'prob_C',
+        'pick',
+        'search',
+      ],
+    ];
+    for (const p of run.points.slice().reverse())
+      csv.push([
+        Math.floor(index / 2) + 1,
+        index % 2,
+        14,
+        head,
+        p.scale,
+        ...sample.opts,
+        ...p.logits,
+        ...p.probs,
+        sample.opts[p.pick],
+        optimal.s,
+      ]);
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(
+      new Blob([csv.map((row) => row.join(',')).join('\r\n') + '\r\n'], {
+        type: 'text/csv;charset=utf-8',
+      }),
+    );
+    link.download = 'gomokulens-run-' + index + '-L14-H' + head + '.csv';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1500);
+  };
+  overview();
+  withReply = params.get('reply') === '1';
+  load(index, head, step, true);
+  let lastWidth;
+  new ResizeObserver(() => {
+    const width = id('chart').clientWidth;
+    if (lastWidth !== width) {
+      lastWidth = width;
+      plot();
+    }
+  }).observe(id('chart'));
+})();
