@@ -852,6 +852,12 @@
       .querySelectorAll('button')
       .forEach((b, i) => b.setAttribute('aria-pressed', i === layer));
     GomokuQKV.set({
+      getShareLink() {
+        save();
+        const url = new URL(shareUrl);
+        url.hash = 'qkv';
+        return url.href;
+      },
       d,
       view,
       scene,

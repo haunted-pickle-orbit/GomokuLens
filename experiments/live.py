@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 STATIC = frozenset((
     "index.html", "lens.css", "lens.js", "play.html", "play.css",
     "play.js", "search.js", "samples.js", "lab.js", "qkv.js", "qkv.css", "qkv-math.js",
+    "qkv-compare.css", "qkv-compare.js",
     *(f"qkv-data/{i:02d}.js" for i in range(32)),
 ))
 MIME = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}

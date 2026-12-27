@@ -18,10 +18,11 @@ const GomokuQKV = (() => {
     <output id="qk-${name}-val"></output></div>`;
   root.innerHTML = `
   <div class="duo">
-    <h2>${T('QKV · 一个词元如何读取上下文？', 'QKV · How does one token read its context?')}</h2>
+    <h2 id="qk-heading">${T('QKV · 一个词元如何读取上下文？', 'QKV · How does one token read its context?')}</h2>
     <div class="qk-flex">
       <div class="qk-switch" id="qk-layers"></div>
       <div class="qk-switch" id="qk-heads"><button>H3</button><button>H4</button></div>
+      <button id="qk-pair" aria-controls="qk-comparison">${T('双头对比', 'Compare heads')}</button>
     </div>
   </div>
   <p id="qk-status" role="status"></p>
@@ -36,9 +37,10 @@ const GomokuQKV = (() => {
     <div class="qk-context">
       <span><b class="qk-Q">Q</b> <span id="qk-query-text" lang="zh-CN"></span></span>
       <span><b class="qk-K">K / V</b> <span id="qk-key-text" lang="zh-CN"></span></span>
-      <span>${T('点矩阵选词元，行选 Q，列选 K 和 V', 'Click the map to select a query row and a key column')}</span>
+      <span id="qk-instruction">${T('点矩阵选词元，行选 Q，列选 K 和 V', 'Click the map to select a query row and a key column')}</span>
     </div>
-    <div class="qk-layout">
+    <div id="qk-comparison" hidden></div>
+    <div class="qk-layout" id="qk-single">
       <div class="qk-map">
         <div class="duo"><strong>${T('单头注意力矩阵', 'Attention map')}</strong><span id="qk-shape"></span></div>
         <div class="qk-axes">
@@ -74,13 +76,36 @@ const GomokuQKV = (() => {
         <div id="qk-zero" hidden></div>
       </div>
     </div>
+    <div id="qk-links"><button id="qk-copy"></button></div>
     <details><summary>${T('展开公式与数据来源', 'Formula and data source')}</summary>
       <div class="qk-equation">A = softmax(QKᵀ / √d + M)　 ·　 O = AV</div>
       <p>${T('Q、K、V 从该层的输入分别投影得到。这里的 Q 和 K 已做归一化和旋转位置编码，V 取自值投影。d 是单头维数。位置从 0 开始，未来列 j > i 的遮罩 M 为 −∞，其余为 0。每行分别归一化，输出 O 还要和其他头拼接后再投影。', 'Q, K and V are projections of this layer’s input. Q and K include normalization and rotary position encoding. V comes from the value projection. d is the head width. Positions start at 0. M is −∞ for future keys j > i and 0 elsewhere. Each row is normalized separately. O is concatenated with the other heads before output projection.')}</p>
-      <p>${T('上方的注意力分布是末词跨头平均，这里只看一个头。矩阵按权重的平方根着色。计算使用完整向量，页面数值经四舍五入。注意力权重不能直接解释落子原因。', 'The overview averages the last token across heads. This view isolates a single head. Matrix color follows the square root of the weight. Computations use full vectors, displayed values are rounded. A weight alone cannot explain a move.')}</p>
+      <p>${T('上方的注意力分布是末词跨头平均。单头矩阵按权重平方根着色。双头对比图显示各自的输出，词元贡献等于该头的权重乘以选定维度的 V。计算使用完整向量，页面数值经四舍五入。注意力权重不能直接解释落子原因。', 'The overview averages the last token across heads. Single-head matrix color follows the square root of the weight. The comparison shows two individual outputs. Each key contributes its weight times V at the selected dimension. Computations use full vectors, displayed values are rounded. A weight alone cannot explain a move.')}</p>
+      <p>${T('单列遮罩只改当前行。若该列权重 w 小于 1，遮掉后的输出可写作 (O − wV) / (1 − w)。程序直接用其余列的分数重算 Softmax，避免 w 接近 1 时的精度损失。', 'Masking one key changes only this row. For w < 1, the new output is (O − wV) / (1 − w). We recompute softmax over the remaining scores to preserve accuracy near w = 1.')}</p>
     </details>
   </div>`;
 
+  let paired = params.get('pair') === '1',
+    pairCells;
+  const comparison = makeHeadComparison({
+    root: id('comparison'),
+    token,
+    T,
+    fmt,
+    percent,
+    params,
+    selectDim: setDim,
+    selectKey: (k) => choose(i, k),
+    save: () => state.save(),
+  });
+  const heads = new Map();
+  function getHead(num) {
+    if (!heads.has(num)) {
+      const decoded = QKVMath.decode(record, state.d, state.layer, num);
+      heads.set(num, { vectors: decoded, matrix: QKVMath.attention(decoded) });
+    }
+    return heads.get(num);
+  }
   const data = new Map(),
     loading = new Map();
   window.GomokuQKVData = (index, record) => data.set(index, record);
@@ -116,13 +141,19 @@ const GomokuQKV = (() => {
     return params.has(key) && Number.isInteger(x) && x >= 0 && x < limit ? x : fallback;
   }
   function appendParams(url) {
-    for (const key of ['head', 'qi', 'kj', 'dim']) url.searchParams.delete(key);
-    if (!selected || state.view >= 4) return;
+    for (const key of ['head', 'qi', 'kj', 'dim', 'pair', 'metric', 'omit', 'order'])
+      url.searchParams.delete(key);
+    if (paired && state.view < 4) comparison.appendParams(url);
+    if ((!selected && !paired) || state.view >= 4) return;
     for (const [key, value] of Object.entries({ head, qi: i, kj: j, dim }))
       if (value >= 0) url.searchParams.set(key, value);
   }
   function set(next) {
     const changed = state?.d !== next.d;
+    if (changed || state.layer !== next.layer) {
+      heads.clear();
+      pairCells = null;
+    }
     if (changed) {
       const n = next.d.tokens.length;
       selected = state
@@ -147,11 +178,37 @@ const GomokuQKV = (() => {
     if (visible) load();
   }
   function switches() {
+    const unavailable = state.view === 4 || (state.view === 5 && !state.d.qkv);
+    id('pair').disabled = unavailable;
+    id('pair').setAttribute('aria-pressed', paired);
+    id('single').hidden = paired;
+    id('comparison').hidden = !paired;
+    id('links').hidden = state.view >= 4;
+    put('copy', T('复制当前实验链接', 'Copy experiment link'));
+    put(
+      'heading',
+      paired
+        ? T('QKV · 两个头怎样读取同一组 K、V？', 'QKV · Two heads, shared keys and values')
+        : T('QKV · 一个词元如何读取上下文？', 'QKV · How does one token read its context?'),
+    );
+    put(
+      'instruction',
+      paired
+        ? T('点选输出维度或下方词元，对照两个头', 'Select a dimension or key to compare heads')
+        : T(
+            '点矩阵选词元，行选 Q，列选 K 和 V',
+            'Click the map to select a query row and a key column',
+          ),
+    );
+    put(
+      'best',
+      paired ? T('找权重差最大的词', 'Largest weight gap') : T('看最大权重', 'Top weight'),
+    );
     for (const [k, button] of Array.from(id('layers').children).entries())
       button.setAttribute('aria-pressed', k === state.layer);
     for (const [k, button] of Array.from(id('heads').children).entries()) {
-      button.setAttribute('aria-pressed', k + 3 === head);
-      button.disabled = state.view === 4 || (state.view === 5 && !state.d.qkv);
+      button.setAttribute('aria-pressed', !paired && k + 3 === head);
+      button.disabled = unavailable;
     }
   }
   async function load() {
@@ -183,8 +240,7 @@ const GomokuQKV = (() => {
         for (const name of ['i', 'j'])
           id(name).replaceChildren(...d.tokens.map((_, k) => new Option(token(k), k)));
       }
-      vectors = QKVMath.decode(record, d, state.layer, head);
-      matrix = QKVMath.attention(vectors);
+      ({ vectors, matrix } = getHead(head));
       dim = Math.min(dim, vectors.width - 1);
       id('dim').max = vectors.width - 1;
       id('dim').value = dim;
@@ -196,24 +252,42 @@ const GomokuQKV = (() => {
           vectors.width +
           T(' 维', ' dimensions') +
           '　·　' +
-          T(
-            'H3 和 H4 共享 ' +
-              kv +
-              '。切换头，观察 Q 改变时，同一组 K、V 如何得到不同的权重和输出。',
-            'H3 and H4 share ' +
-              kv +
-              '. Switch heads to see how changing Q reweights the same K and V.',
-          ),
+          (paired
+            ? T(
+                'H3 和 H4 共享 ' + kv + '。不同的 Q 会改变各词元的权重。',
+                'H3 and H4 share ' +
+                  kv +
+                  '. Different queries can give the same value different weights and contributions.',
+              )
+            : T(
+                'H3 和 H4 共享 ' +
+                  kv +
+                  '。切换头，观察 Q 改变时，同一组 K、V 如何得到不同的权重和输出。',
+                'H3 and H4 share ' +
+                  kv +
+                  '. Switch heads to see how changing Q reweights the same K and V.',
+              )),
       );
+      if (!paired && view < 4) {
+        const example = document.createElement('a');
+        example.href =
+          '?' +
+          (params.get('lang') === 'en' ? 'lang=en&' : '') +
+          'pair=1&qi=69&kj=0&dim=51&layer=1&omit=1#qkv';
+        example.textContent = T('看示例 · 遮掉「五」 →', 'Try masking 五 →');
+        id('status').append(example);
+      }
       if (j < 0) j = topKeys()[0];
       id('body').hidden = false;
       id('mask').disabled = vectors.n < 2;
       put('shape', vectors.n + ' × ' + vectors.n);
-      drawBase();
+      if (!paired) drawBase();
       render();
     } catch {
       if (call !== generation) return;
       record = vectors = matrix = cell = null;
+      heads.clear();
+      pairCells = null;
       id('body').hidden = true;
       put(
         'status',
@@ -417,17 +491,22 @@ const GomokuQKV = (() => {
   }
   function render() {
     const { width, n } = vectors;
-    cell = QKVMath.read(
-      vectors,
-      matrix,
-      i,
-      j,
-      state.view === 3 && state.d.layers[state.layer] === 14 && head === 3,
-    );
+    const ablated = state.view === 3 && state.d.layers[state.layer] === 14;
     id('i').value = i;
     id('j').value = j;
     showContext('query-text', i);
     showContext('key-text', j);
+    if (paired) {
+      if (!pairCells || pairCells[0].row !== i) {
+        pairCells = [3, 4].map((num) => {
+          const source = getHead(num);
+          return QKVMath.read(source.vectors, source.matrix, i, j, ablated && num === 3);
+        });
+      }
+      comparison.update(...pairCells, j, dim);
+      return;
+    }
+    cell = QKVMath.read(vectors, matrix, i, j, ablated && head === 3);
     showSoftmax(n);
     drawCell();
     const top = topKeys();
@@ -496,7 +575,8 @@ const GomokuQKV = (() => {
     dim = x;
     selected = true;
     id('dim').value = dim;
-    contributions();
+    if (paired) comparison.update(...pairCells, j, dim);
+    else contributions();
     state.save();
   }
   id('map').onclick = (e) => choose(...pointer(e));
@@ -515,7 +595,7 @@ const GomokuQKV = (() => {
   };
   id('i').onchange = (e) => choose(Number(e.target.value), j);
   id('j').onchange = (e) => choose(i, Number(e.target.value));
-  id('best').onclick = () => choose(i, topKeys()[0]);
+  id('best').onclick = () => choose(i, paired ? comparison.biggest() : topKeys()[0]);
   id('mask').onclick = () => {
     const r = Math.min(i, vectors.n - 2);
     choose(r, r + 1);
@@ -536,8 +616,27 @@ const GomokuQKV = (() => {
       );
     };
   }
+  id('pair').onclick = () => {
+    paired = !paired;
+    selected = true;
+    switches();
+    load();
+    state.save();
+  };
+  id('copy').onclick = async () => {
+    selected = true;
+    const url = state.getShareLink();
+    try {
+      await navigator.clipboard.writeText(url);
+      put('copy', T('已复制', 'Copied'));
+      setTimeout(() => put('copy', T('复制当前实验链接', 'Copy experiment link')), 1600);
+    } catch {
+      window.prompt(T('复制以下链接', 'Copy this link'), url);
+    }
+  };
   for (const [k, b] of Array.from(id('heads').children).entries()) {
     b.onclick = () => {
+      paired = false;
       head = k + 3;
       selected = true;
       switches();
