@@ -1,0 +1,548 @@
+// Every grid cell is a separate model run. Attention always refers to the unchanged model.
+(() => {
+  'use strict';
+  const id = (name) => document.getElementById(name);
+  const put = (name, text) => {
+    id(name).textContent = text;
+  };
+  const params = new URLSearchParams(location.search);
+  const en = params.get('lang') === 'en',
+    T = (zh, english) => (en ? english : zh);
+  if (en) {
+    document.documentElement.lang = 'en';
+    document.title = 'GomokuLens · Head atlas';
+    document.querySelectorAll('[data-en]').forEach((el) => (el.textContent = el.dataset.en));
+    put('lang', '中文');
+    id('lang').lang = 'zh-CN';
+    id('play').href = './play.html?lang=en';
+  }
+  const bounded = (name, min, max, defaultValue) => {
+    const x = Number(params.get(name));
+    return params.has(name) && Number.isInteger(x) && x >= min && x <= max ? x : defaultValue;
+  };
+  const samples = GomokuSamples[0];
+  const { runs, summary } = GomokuAtlasMath.analyze(GomokuAtlasData, samples);
+  const { search, bestOf, WIN } = GomokuSearch;
+  const { draw, colors, names } = GomokuPosition;
+  const results = samples.map((s) => search(s));
+  const pct = (x) => (100 * x).toFixed(2) + '%';
+  const tag = (k) => 'L' + summary[k].layer + ' · H' + summary[k].head;
+  const move = (i, k) => samples[i].opts[runs[i][k].pick];
+  const order = (i) => (i % 2 ? T('换序', 'Swapped') : T('原序', 'Original'));
+  const scene = (i) => id('case').options[Math.floor(i / 2)].textContent;
+  const maxIndex = (values) => values.indexOf(Math.max(...values));
+  const clean = (s) => s.replaceAll(' ', '·').replaceAll('\n', '↵');
+  const tokenName = (j) => '#' + j + '「' + clean(samples[index].tokens[j]) + '」';
+  let index = (bounded('p', 1, 4, 2) - 1) * 2 + bounded('swap', 0, 1, 0);
+  let k = (bounded('layer', 1, 28, 1) - 1) * 16 + bounded('head', 1, 16, 2) - 1;
+  let token = bounded(
+    'token',
+    0,
+    samples[index].ids.length - 1,
+    maxIndex(runs[index][k].attention),
+  );
+  let mode = ['token', 'flips'].includes(params.get('mode')) ? params.get('mode') : 'tv';
+  let after = params.get('phase') !== 'before',
+    reply = params.get('reply') === '1';
+  let values, maximum, flipped, gridKey;
+  let pinned = mode === 'token' || params.has('token');
+  const cells = [],
+    headLabels = [],
+    layerLabels = [];
+  const palettes = {
+    tv: ['#f5f1fc', '#ddd2f5', '#af95e3', '#7953c7', '#3b1b81'],
+    token: ['#eaf6f2', '#bfebe0', '#70c6b3', '#189885', '#075a50'],
+    flips: ['#fcf4e8', '#f7dcc1', '#f6aa68', '#d65f29', '#8e300e'],
+  };
+  function link(page, fields = {}, hash = '') {
+    const url = new URL('./' + page + '.html', location.href);
+    if (en) url.searchParams.set('lang', 'en');
+    for (const [name, value] of Object.entries(fields)) url.searchParams.set(name, value);
+    url.hash = hash;
+    return url;
+  }
+  function sync() {
+    const { layer, head } = summary[k];
+    const input = { p: Math.floor(index / 2) + 1, swap: index % 2 };
+    const url = link('atlas', {
+      ...input,
+      layer,
+      head,
+      mode,
+      ...(pinned ? { token } : {}),
+      phase: after ? 'after' : 'before',
+      reply: Number(reply),
+    });
+    if (location.protocol !== 'file:') history.replaceState(null, '', url);
+    const alt = new URL(url);
+    alt.searchParams.set('lang', en ? 'zh' : 'en');
+    id('lang').href = alt.href;
+    id('home').href = id('compare').href = link('index', input);
+    const layerIndex = [1, 14, 28].indexOf(layer);
+    const directQKV = layerIndex !== -1 && [3, 4].includes(head);
+    const directSweep = layer === 14 && [3, 4].includes(head);
+    id('sweep').hidden = !directSweep;
+    id('qkv').hidden = !directQKV;
+    const query = directQKV
+      ? { layer: layerIndex, head, kj: token }
+      : { layer: 1, head: 3, kj: token };
+    id('qkv').href = id('qkvNav').href = link('index', { ...input, ...query }, 'qkv');
+    id('sweep').href = id('sweepNav').href = link('sweep', {
+      ...input,
+      head: directSweep ? head : 4,
+      keep: directSweep && after ? 0 : 100,
+    });
+    return url;
+  }
+  function textSpan(value) {
+    const span = document.createElement('span');
+    span.textContent = value;
+    return span;
+  }
+  function initGrid() {
+    const grid = id('matrix-grid');
+    grid.append(textSpan('L/H'));
+    for (let h = 1; h <= 16; h++) {
+      const label = textSpan(h);
+      headLabels.push(label);
+      grid.append(label);
+      id('head').add(new Option('H' + h, h));
+    }
+    for (let l = 1; l <= 28; l++) {
+      const label = textSpan(l);
+      layerLabels.push(label);
+      grid.append(label);
+      id('layer').add(new Option('L' + l, l));
+      for (let h = 1; h <= 16; h++) {
+        const b = document.createElement('button');
+        const n = cells.length;
+        b.dataset.k = n;
+        b.onpointerenter = () => inspect(n);
+        b.onclick = () => select(n);
+        cells.push(b);
+        grid.append(b);
+      }
+    }
+    grid.onpointerleave = () => inspect(k);
+    grid.onkeydown = (e) => {
+      if (!e.target.matches('button')) return;
+      const dx = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -16, ArrowDown: 16 }[e.key];
+      if (!dx) return;
+      e.preventDefault();
+      if ((dx === 1 && k % 16 === 15) || (dx === -1 && k % 16 === 0)) return;
+      select(Math.max(0, Math.min(k + dx, cells.length - 1)));
+      cells[k].focus({ preventScroll: true });
+      cells[k].scrollIntoView({ block: 'nearest' });
+    };
+  }
+  function formatValue(value) {
+    return mode === 'flips' ? value + ' / 8' : pct(value);
+  }
+  function inspect(n) {
+    const r = runs[index][n],
+      s = samples[index];
+    put(
+      'inspect',
+      tag(n) +
+        '　' +
+        formatValue(values[n]) +
+        '　·　' +
+        s.opts[r.base] +
+        ' → ' +
+        s.opts[r.pick] +
+        (r.changed ? T('　改选', '  switched') : T('　首选不变', '  same pick')),
+    );
+  }
+  function drawGrid() {
+    // Keep a common scale within one map. Weights and TV use square-root color.
+    const key = index + '-' + mode + (mode === 'token' ? '-' + token : '');
+    if (gridKey === key) return;
+    gridKey = key;
+    const all = runs[index];
+    values = all.map((r, n) =>
+      mode === 'flips' ? summary[n].flips : mode === 'token' ? r.attention[token] : r.tv,
+    );
+    flipped = all
+      .filter((r) => r.changed)
+      .sort((a, b) => b.tv - a.tv)
+      .map((r) => r.k);
+    maximum = mode === 'flips' ? 8 : Math.max(...values);
+    const palette = palettes[mode];
+    document.body.dataset.mode = mode;
+    for (const button of id('modes').children)
+      button.setAttribute('aria-pressed', button.dataset.mode === mode);
+    put(
+      'metric',
+      mode === 'flips'
+        ? T('8 条输入中首选改变的次数', 'Switches across eight inputs')
+        : mode === 'tv'
+          ? T('当前输入 · 三项概率的总变差距离', 'This input · Total variation distance')
+          : T('末词对 ' + tokenName(token) + ' 的权重', 'Attention to ' + tokenName(token)),
+    );
+    put('dots', T('● 本局改选 ', '● Switched here ') + flipped.length + ' / 448');
+    id('scale').replaceChildren(textSpan('0'));
+    const ramp = document.createElement('i');
+    ramp.style.background = 'linear-gradient(90deg,' + palette.join(',') + ')';
+    id('scale').append(ramp, textSpan(formatValue(maximum)));
+    cells.forEach((b, n) => {
+      const v = maximum ? values[n] / maximum : 0;
+      const x = 4 * (mode === 'flips' ? v : Math.sqrt(v));
+      const q = Math.min(3, Math.floor(x));
+      const r = all[n];
+      b.style.backgroundColor =
+        'color-mix(in srgb,' +
+        palette[q + 1] +
+        ' ' +
+        ((x - q) * 100).toFixed(2) +
+        '%,' +
+        palette[q] +
+        ')';
+      b.classList.toggle('switched', r.changed);
+      b.classList.toggle('dark', x > 2.35);
+      b.setAttribute(
+        'aria-label',
+        tag(n) +
+          ' ' +
+          formatValue(values[n]) +
+          ' ' +
+          samples[index].opts[r.base] +
+          ' → ' +
+          samples[index].opts[r.pick],
+      );
+    });
+    id('next').disabled = !flipped.length;
+    put(
+      'next',
+      flipped.length ? T('下一个改选的头 →', 'Next switch →') : T('此输入未改选', 'No switches'),
+    );
+  }
+  function drawSelection() {
+    const { layer, head } = summary[k];
+    cells.forEach((b, n) => {
+      if (n === k || b.tabIndex !== -1) {
+        b.tabIndex = n === k ? 0 : -1;
+        b.setAttribute('aria-pressed', n === k);
+      }
+    });
+    headLabels.forEach((el, j) => el.classList.toggle('active', j + 1 === head));
+    layerLabels.forEach((el, j) => el.classList.toggle('active', j + 1 === layer));
+    for (const b of id('examples').children) {
+      const same =
+        k === Number(b.dataset.k) && (k === 1 ? index === 2 : index === 0 && token === 0);
+      b.setAttribute('aria-pressed', same);
+    }
+    id('case').selectedIndex = Math.floor(index / 2);
+    id('swap').checked = !!(index % 2);
+    id('layer').value = layer;
+    id('head').value = head;
+    inspect(k);
+  }
+
+  function drawDecision() {
+    const r = runs[index][k],
+      sample = samples[index],
+      rows = results[index];
+    const pick = after ? r.pick : r.base,
+      entry = rows[pick],
+      opt = bestOf(rows);
+    const tie = rows.every((row) => row.v === opt.v);
+    put('selected', tag(k) + T('　关闭前后', '　Ablation'));
+    put('distance', T('概率变化 ', 'Shift ') + pct(r.tv));
+    draw({ mount: id('board'), sample, rows, pick, withReply: reply, T });
+    id('before').setAttribute('aria-pressed', !after);
+    id('after').setAttribute('aria-pressed', after);
+    put(
+      'verdict',
+      r.changed
+        ? sample.opts[r.base] + ' → ' + sample.opts[r.pick]
+        : T('均选 ', 'Both pick ') + sample.opts[r.pick],
+    );
+    const wins = entry.now === WIN;
+    const effect = wins
+      ? T('白棋立即连五。', 'White wins in one.')
+      : entry.v === -WIN
+        ? T('漏防，黑下 ' + entry.reply + ' 即胜。', 'Black wins at ' + entry.reply + '.')
+        : opt.now === WIN
+          ? T('错过立即取胜的机会。', 'Misses a win in one.')
+          : tie
+            ? T('三个候选两步同分。', 'Search ties all three.')
+            : T('挡住黑棋的直接威胁。', 'Blocks the threat.');
+    put(
+      'why',
+      T('白下 ', 'White ') + entry.s + T('，搜索选 ', ' · Search ') + opt.s + '\n' + effect,
+    );
+    put(
+      'reply',
+      reply ? T('看候选', 'Choices') : wins ? T('看连五', 'Show win') : T('看应手', 'Reply'),
+    );
+    id('reply').setAttribute('aria-pressed', reply);
+    put(
+      'boardKey',
+      reply
+        ? wins
+          ? T('红线标出白棋连五', 'Red line marks the win')
+          : T('① 白棋落子　② 黑棋应手', '① White’s move　② Black’s reply')
+        : T('实心圆为当前首选，方框为搜索落点', 'Filled disc = current pick · Square = search'),
+    );
+    id('handoff').href = link('play', { moves: [...sample.moves, entry.s].join(',') });
+    put('handoff', wins ? T('复盘 ↗', 'Replay ↗') : T('执黑 ↗', 'Play ↗'));
+    put('compare', T('对照原局 ↗', 'Original board ↗'));
+    put('sweep', T('逐档干预 ↗', 'Scale head ↗'));
+    put('qkv', T('看 QKV ↗', 'Inspect QKV ↗'));
+    id('bars').replaceChildren(
+      ...sample.opts.map((s, c) => {
+        const row = document.createElement('div');
+        row.className = 'line prob';
+        const diff = 100 * (r.probs[c] - sample.probs[c]);
+        const bar = document.createElement('i'),
+          marker = document.createElement('i');
+        bar.className = 'measure';
+        marker.className = 'tick';
+        bar.style.width = 100 * r.probs[c] + '%';
+        bar.style.background = colors[c];
+        marker.style.left = 100 * sample.probs[c] + '%';
+        const name = textSpan(names[c] + '　' + s);
+        name.style.color = colors[c];
+        const before = textSpan(pct(sample.probs[c])),
+          off = textSpan(pct(r.probs[c]));
+        if (c === r.base) before.className = 'winner';
+        if (c === r.pick) off.className = 'winner';
+        row.append(
+          name,
+          before,
+          off,
+          textSpan((diff > 0 ? '+' : '') + diff.toFixed(2)),
+          bar,
+          marker,
+        );
+        return row;
+      }),
+    );
+  }
+  function drawTokens() {
+    const row = runs[index][k],
+      a = row.attention;
+    const max = Math.max(...a);
+    const box = id('tokens');
+    if (box.dataset.index !== String(index)) {
+      box.dataset.index = index;
+      box.replaceChildren(
+        ...samples[index].tokens.map((s, j) => {
+          const button = document.createElement('button');
+          button.textContent = clean(s);
+          button.dataset.token = j;
+          button.onclick = () => chooseToken(j);
+          return button;
+        }),
+      );
+    }
+    Array.from(box.children).forEach((b, j) => {
+      b.style.backgroundColor =
+        'color-mix(in srgb,#087e70 ' + (6 + 64 * Math.sqrt(a[j] / max)) + '%,white)';
+      b.style.color = a[j] / max > 0.6 ? 'white' : '#103b32';
+      b.title = tokenName(j) + ' · ' + pct(a[j]);
+      b.setAttribute('aria-label', b.title);
+      b.setAttribute('aria-pressed', j === token);
+      b.tabIndex = j === token ? 0 : -1;
+    });
+    const top = maxIndex(a);
+    put(
+      'tokenDetail',
+      tokenName(token) +
+        '　' +
+        pct(a[token]) +
+        (top === token
+          ? T('　·　本头最高权重', '　·　Highest weight in this head')
+          : T('　·　最高 ', '　·　Top ') + tokenName(top) + ' ' + pct(max)),
+    );
+  }
+  function drawOther() {
+    const stats = summary[k];
+    put('other', tag(k) + T('　在 8 条输入上的表现', ' across eight inputs'));
+    put(
+      'note',
+      T(
+        '关闭这个头后，8 条输入中有 ' +
+          stats.flips +
+          ' 条改选，平均概率变化为 ' +
+          pct(stats.mean) +
+          '。点选一格，保留当前头并切换输入。',
+        'Removing this head changes ' +
+          stats.flips +
+          ' of 8 picks. Mean shift is ' +
+          pct(stats.mean) +
+          '. Select a cell to switch inputs while holding the head fixed.',
+      ),
+    );
+    const body = id('cases');
+    body.replaceChildren(textSpan(''), textSpan(order(0)), textSpan(order(1)));
+    for (let i = 0; i < 8; i++) {
+      if (i % 2 === 0) body.append(textSpan(scene(i)));
+      const button = document.createElement('button');
+      const r = runs[i][k];
+      button.dataset.index = i;
+      button.classList.toggle('changed', r.changed);
+      button.setAttribute('aria-pressed', i === index);
+      button.append(textSpan(samples[i].opts[r.base] + ' → ' + move(i, k)), textSpan(pct(r.tv)));
+      button.onclick = () => {
+        changeInput(i);
+        document.querySelector('main').scrollIntoView({ block: 'start' });
+      };
+      body.append(button);
+    }
+  }
+  function render() {
+    drawGrid();
+    drawSelection();
+    drawDecision();
+    drawTokens();
+    drawOther();
+    sync();
+  }
+  function select(n) {
+    k = n;
+    if (!pinned) token = maxIndex(runs[index][k].attention);
+    render();
+  }
+  function chooseToken(j) {
+    pinned = true;
+    token = j;
+    mode = 'token';
+    render();
+  }
+  function changeInput(i) {
+    index = i;
+    // A different tokenization may give the same index an unrelated meaning.
+    pinned = mode === 'token';
+    token = maxIndex(runs[i][k].attention);
+    render();
+  }
+  id('tokens').onkeydown = (e) => {
+    const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+    if (!d) return;
+    e.preventDefault();
+    chooseToken(Math.min(samples[index].ids.length - 1, Math.max(token + d, 0)));
+    id('tokens').children[token].focus();
+  };
+  id('case').onchange = (e) => changeInput(e.target.selectedIndex * 2 + (index % 2));
+  id('swap').onchange = () => changeInput(index ^ 1);
+  id('layer').onchange = (e) => select(e.target.selectedIndex * 16 + (k % 16));
+  id('head').onchange = (e) => select(16 * Math.floor(k / 16) + e.target.selectedIndex);
+  for (const button of id('modes').children)
+    button.onclick = () => {
+      mode = button.dataset.mode;
+      if (mode === 'token') pinned = true;
+      render();
+    };
+  for (const button of id('examples').children)
+    button.onclick = () => {
+      k = Number(button.dataset.k);
+      index = k === 1 ? 2 : 0;
+      pinned = k !== 1;
+      token = pinned ? 0 : maxIndex(runs[index][k].attention);
+      mode = pinned ? 'token' : 'tv';
+      after = true;
+      reply = false;
+      render();
+    };
+  id('top').onclick = () => chooseToken(maxIndex(runs[index][k].attention));
+  id('best').onclick = () => select(maxIndex(values));
+  id('next').onclick = () => {
+    if (flipped.length) select(flipped[(flipped.indexOf(k) + 1) % flipped.length]);
+  };
+  id('peak').onclick = () => {
+    changeInput(summary[k].peak);
+    document.querySelector('main').scrollIntoView({ block: 'start' });
+  };
+  id('before').onclick = () => {
+    after = false;
+    drawDecision();
+    sync();
+  };
+  id('after').onclick = () => {
+    after = true;
+    drawDecision();
+    sync();
+  };
+  id('reply').onclick = () => {
+    reply = !reply;
+    drawDecision();
+    sync();
+  };
+  id('share').onclick = async () => {
+    const url = sync();
+    const href =
+      location.protocol === 'file:'
+        ? 'https://haunted-pickle-orbit.github.io/GomokuLens/atlas.html' + url.search
+        : url.href;
+    try {
+      await navigator.clipboard.writeText(href);
+      put('share', T('已复制', 'Copied'));
+      setTimeout(() => put('share', T('复制链接', 'Copy link')), 1500);
+    } catch {
+      window.prompt(T('复制以下链接', 'Copy link'), href);
+    }
+  };
+  id('csv').onclick = () => {
+    const csv = [
+      [
+        'board',
+        'reordered',
+        'layer',
+        'head',
+        'A',
+        'B',
+        'C',
+        'base_A',
+        'base_B',
+        'base_C',
+        'off_A',
+        'off_B',
+        'off_C',
+        'base_pick',
+        'off_pick',
+        'search',
+        'tv',
+        'changed',
+        'top_token_index',
+        'top_token_id',
+        'top_token_weight',
+      ],
+    ];
+    runs.forEach((run, i) => {
+      const s = samples[i],
+        best = bestOf(results[i]).s;
+      for (const r of run) {
+        const j = maxIndex(r.attention);
+        csv.push([
+          1 + Math.floor(i / 2),
+          i % 2,
+          r.layer,
+          r.head,
+          ...s.opts,
+          ...s.probs,
+          ...r.probs,
+          s.opts[r.base],
+          s.opts[r.pick],
+          best,
+          r.tv,
+          Number(r.changed),
+          j,
+          s.ids[j],
+          r.attention[j],
+        ]);
+      }
+    });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(
+      new Blob([csv.map((row) => row.join(',')).join('\r\n') + '\r\n'], {
+        type: 'text/csv;charset=utf-8',
+      }),
+    );
+    a.download = 'gomokulens-3584.csv';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+  };
+  initGrid();
+  render();
+})();

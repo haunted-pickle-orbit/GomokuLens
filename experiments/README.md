@@ -108,6 +108,32 @@ python -B -m unittest experiments.test_sweep
 
 在 8 条输入中，减弱 H3 时有 2 条出现首选变化，减弱 H4 时有 4 条。两种选项顺序对应相同棋局，样本量有限，不能据此判定某个头总会改善棋力。实验页使用预录模型结果和实时两步搜索。QKV 页的单词元遮罩实验只在当前查询行重新归一化，两种操作对模型的影响范围不同。
 
+## 全层注意力图谱
+
+[打开图谱](https://haunted-pickle-orbit.github.io/GomokuLens/atlas.html)。每个格子代表一个查询头。固定一条提示词，先运行一次原模型，保存末词在 28 层、每层 16 个头上的注意力分布。随后每次只把其中一个头在所有位置的输出置零，位置与上面的缩放实验相同，再运行完整模型。8 条输入合计 8 次基线推理和 8 × 448 = 3,584 次独立干预。
+
+使用上文固定版本的模型，在仓库根目录运行以下命令。[采集脚本](atlas.py)要求输出路径为尚不存在的 `.js` 文件。脚本核对原模型的三项分数、每行注意力之和，以及 L14 H3 和 H4 的分数与[缩放实验](../sweep-data.js)中 0% 端点的一致性。
+
+```sh
+python -B experiments/atlas.py --output runs/atlas-data.js
+python -B -m unittest experiments.test_atlas
+node --test tests/atlas.test.cjs
+```
+
+网页和单测读取仓库根目录的 [atlas-data.js](../atlas-data.js)。新生成的文件保存在 `runs/` 中。每条记录的 `ids` 和 `opts` 对齐原始提示词与候选坐标。层号和头号从 1 开始，展平后的行下标为 `(层号 - 1) × 16 + 头号 - 1`。
+
+- `logits` 存放 448 组置零后的 A、B、C 分数。[网页计算](../atlas-math.js)分别对每组三项做 Softmax，再与同一输入的原始概率比较。图上的「概率变化」取三项概率差绝对值之和的一半，即总变差距离。
+- `attention` 存放未干预时每个头的末词注意力行。用 Base64 解码后按小端 float32 读取，形状为 `[28, 16, 词元数]`。选择一个词元可横向比较各个头对它的权重。
+- 「改选次数」统计同一个头在 8 条输入中有多少次改变了首选坐标。内置数据中，448 个头里有 141 个至少改变过一次首选，3,584 次干预中共出现 255 次改选。
+
+| 棋局与关闭的头 | 原始首选 → 关闭后首选 | 总变差距离 | 战术结果 |
+|---|---|---:|---|
+| [第二局原顺序 L1 H2](https://haunted-pickle-orbit.github.io/GomokuLens/atlas.html?p=2&swap=0&layer=1&head=2) | F8 → K7 | 53.31% | 白棋直接连五 |
+| [第一局原顺序 L7 H11](https://haunted-pickle-orbit.github.io/GomokuLens/atlas.html?p=1&swap=0&layer=7&head=11) | J8 → F7 | 58.43% | 漏防，黑棋可在 J8 连五 |
+| [第一局换序 L2 H6](https://haunted-pickle-orbit.github.io/GomokuLens/atlas.html?p=1&swap=1&layer=2&head=6) | F7 → I7 | 84.58% | 两种选择都漏防 |
+
+第三个例子中的概率变化最大，白棋却始终没有挡住 J8。衡量战术效果还要看落子后的棋局。这里干预的是整个头，无法据此把改选归因于某个词元。8 条输入只覆盖 4 个局面，不能据此推断某个头对整体棋力的作用。
+
 ## 运行
 
 每次运行会写入一个新的 JSON 文件。脚本拒绝覆盖已有文件。下面的命令各自独立，输出放在项目目录之外。

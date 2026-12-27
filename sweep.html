@@ -14,15 +14,17 @@
     />
     <link rel="stylesheet" href="./lens.css" />
     <link rel="stylesheet" href="./sweep.css" />
+    <link rel="stylesheet" href="./nav.css" />
     <script defer src="./samples.js"></script>
     <script defer src="./search.js"></script>
     <script defer src="./sweep-data.js"></script>
     <script defer src="./sweep-math.js"></script>
-    <script defer src="./sweep.js"></script>
+    <script defer src="./position.js"></script>
+    <script defer src="./sweep.js?v=6"></script>
   </head>
   <body>
     <header>
-      <nav>
+      <nav class="site">
         <a class="brand" href="./index.html"
           ><span class="logomark" aria-hidden="true"></span>GomokuLens</a
         >
@@ -30,6 +32,7 @@
         <a id="play" href="./play.html" data-en="Play">人机对弈</a>
         <a id="qkvNav" href="./index.html#qkv">QKV</a>
         <strong aria-current="page" data-en="Head experiment">干预实验</strong>
+        <a id="atlasNav" href="./atlas.html" data-en="Head atlas">注意力图谱</a>
         <a id="lang" href="?lang=en" lang="en">English</a>
         <a class="github" href="https://github.com/haunted-pickle-orbit/GomokuLens">GitHub ↗</a>
       </nav>
@@ -116,7 +119,12 @@
         <div class="vector">
           <div class="row">
             <h2 id="signal"></h2>
-            <a id="source"></a>
+            <div class="tools">
+              <a id="source"></a
+              ><a id="atlasLink" href="./atlas.html" data-en="All 448 heads ↗"
+                >比较全部 448 个头 ↗</a
+              >
+            </div>
           </div>
           <div id="signalPlot">
             <canvas id="bars" width="2048" height="116" aria-hidden="true"></canvas>
@@ -171,7 +179,7 @@
         </p>
       </details>
       <footer class="row">
-        <span>GomokuLens · v0.5</span
+        <span>GomokuLens · v0.6</span
         ><a
           href="https://github.com/haunted-pickle-orbit/GomokuLens/tree/main/experiments"
           data-en="Reproduce ↗"

@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>GomokuLens · 注意力图谱</title>
+    <meta
+      name="description"
+      content="Explore all 448 Qwen attention heads on a Gomoku board. Compare token attention with the measured effect of removing each head."
+    />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23087e70'/%3E%3Ccircle cx='10' cy='10' r='6' fill='white'/%3E%3Ccircle cx='22' cy='22' r='6' fill='%23202d2b'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="./lens.css" />
+    <link rel="stylesheet" href="./atlas.css" />
+    <link rel="stylesheet" href="./nav.css" />
+    <script defer src="./samples.js"></script>
+    <script defer src="./search.js"></script>
+    <script defer src="./position.js"></script>
+    <script defer src="./atlas-data.js"></script>
+    <script defer src="./atlas-math.js"></script>
+    <script defer src="./atlas.js"></script>
+  </head>
+  <body>
+    <header>
+      <nav class="site">
+        <a class="brand" href="./index.html"
+          ><span class="logomark" aria-hidden="true"></span>GomokuLens</a
+        >
+        <a id="home" href="./index.html" data-en="Compare">决策对照</a>
+        <a id="play" href="./play.html" data-en="Play">人机对弈</a>
+        <a id="qkvNav" href="./index.html#qkv">QKV</a>
+        <a id="sweepNav" href="./sweep.html" data-en="Head experiment">干预实验</a>
+        <strong aria-current="page" data-en="Head atlas">注意力图谱</strong>
+        <a id="lang" href="?lang=en" lang="en">English</a>
+        <a class="github" href="https://github.com/haunted-pickle-orbit/GomokuLens">GitHub ↗</a>
+      </nav>
+    </header>
+    <main>
+      <div class="row heading">
+        <div>
+          <h1 data-en="Which heads change White’s move?">关掉哪个注意力头会让白棋改选？</h1>
+          <p
+            data-en="Qwen3-Embedding-0.6B · 28 layers × 16 heads · 3,584 single-head interventions"
+          >
+            Qwen3-Embedding-0.6B　·　28 层 × 16 个头　·　3,584 次单头干预
+          </p>
+        </div>
+        <div class="tools">
+          <select id="case" aria-label="棋局 / Position">
+            <option data-en="01  Block a four">01　挡住横线</option>
+            <option data-en="02  Win in one">02　白棋抢先</option>
+            <option data-en="03  Find the gap">03　补上斜线</option>
+            <option data-en="04  Opening">04　第一手应对</option>
+          </select>
+          <label
+            ><input id="swap" type="checkbox" /><span data-en="Reorder choices"
+              >调换选项顺序</span
+            ></label
+          >
+          <button id="share" data-en="Copy link">复制链接</button>
+        </div>
+      </div>
+      <div class="examples">
+        <span data-en="Board 1 · Same token 五, different outcomes"
+          >第一局 · 同看「五」，关掉谁会漏防？</span
+        >
+        <div class="tools" id="examples">
+          <button data-k="434" data-en="L28 H3 · Highest weight">L28 H3 · 权重最高</button>
+          <button data-k="106" data-en="L7 H11 · Largest shift">L7 H11 · 变化最大</button>
+          <button data-k="1" data-en="Board 2 · Win in one">第二局 · 一步取胜</button>
+        </div>
+      </div>
+      <div class="lab">
+        <section class="map">
+          <div class="row">
+            <h2 data-en="Head atlas">注意力图谱</h2>
+            <div class="switch" id="modes">
+              <button data-mode="tv" data-en="Shift">概率变化</button>
+              <button data-mode="token" data-en="Attention">词元权重</button>
+              <button data-mode="flips" data-en="Switches">改选次数</button>
+            </div>
+          </div>
+          <div class="row summary">
+            <span id="metric"></span>
+            <button id="best" data-en="Find maximum">定位最大值</button>
+          </div>
+          <div id="inspect"></div>
+          <div
+            id="matrix-grid"
+            role="group"
+            aria-label="选择层和注意力头 / Choose a layer and head"
+          ></div>
+          <div class="row legend">
+            <div id="scale"></div>
+            <span id="dots"></span>
+          </div>
+          <div class="row quick">
+            <label
+              ><span data-en="Layer">层</span
+              ><select id="layer"></select
+            ></label>
+            <label
+              ><span data-en="Head">头</span
+              ><select id="head"></select
+            ></label>
+            <button id="next"></button>
+          </div>
+        </section>
+        <section class="details">
+          <div class="row">
+            <h2 id="selected"></h2>
+            <span id="distance"></span>
+          </div>
+          <div class="row decision">
+            <div id="board"></div>
+            <div class="readout">
+              <div id="verdict" role="status"></div>
+              <div class="switch" id="phase">
+                <button id="before" data-en="Original">原始</button>
+                <button id="after" data-en="Head off">关闭后</button>
+              </div>
+              <div id="why"></div>
+              <div class="tools"><button id="reply"></button><a id="handoff"></a></div>
+              <span id="boardKey"></span>
+            </div>
+          </div>
+          <div id="choices">
+            <div class="table-head line">
+              <b data-en="Move">候选</b><span data-en="Original">原始</span>
+              <span data-en="Head off">关闭后</span><span data-en="Δ (pp)">变化（百分点）</span>
+            </div>
+            <div id="bars"></div>
+            <p
+              class="tiny"
+              data-en="Vertical ticks mark the original. Bars show the readout with this head removed."
+            >
+              竖线标出原始概率，色条表示关闭后的三选一概率。
+            </p>
+          </div>
+          <div class="row tokenTitle">
+            <h3 data-en="Where did the final token attend?">关闭前，末词关注了哪里？</h3>
+            <button id="top" data-en="Top token">最高权重词元</button>
+          </div>
+          <div id="tokens" lang="zh-CN"></div>
+          <div id="tokenDetail"></div>
+          <p
+            class="tiny"
+            data-en="Select a token to compare its original attention weight across all heads."
+          >
+            点击词元，比较所有头在干预前对它分配的权重。
+          </p>
+          <div class="row extra">
+            <a id="compare"></a><a id="sweep" hidden></a><a id="qkv" hidden></a>
+          </div>
+        </section>
+      </div>
+      <section class="cross">
+        <div class="row">
+          <h2 id="other"></h2>
+          <div class="tools">
+            <button id="peak" data-en="Largest shift for this head">本头变化最大的输入</button
+            ><button id="csv" data-en="Download CSV ↓">导出数据 CSV ↓</button>
+          </div>
+        </div>
+        <p id="note"></p>
+        <div id="cases"></div>
+      </section>
+      <details>
+        <summary data-en="How to read the measurements">如何理解这三个指标？</summary>
+        <p
+          data-en="Each row is a layer and each column a head. A dot means that removing this head changed the selected move on this input. Use the arrow keys to move through the grid."
+        >
+          每行是一层，每列是一个注意力头。圆点表示在当前输入下，关闭这个头改变了白棋首选。点击方格或用方向键移动，棋盘和词元权重会同步更新。
+        </p>
+        <p
+          data-en="Shift is total variation distance, half the sum of the three absolute probability changes. A shift of 10% means 10 percentage points of probability moved between options. Color intensity uses the square root of the value, scaled to the maximum of the displayed map."
+        >
+          概率变化采用总变差距离，即三项概率变化绝对值之和的一半。10% 表示候选间重新分配了 10
+          个百分点的概率。颜色按当前图最大值归一化，再取平方根。
+        </p>
+        <p
+          data-en="Attention is the original final query’s weight for the selected token. Removing a head sets its entire output to zero at every position before output projection. We then run all remaining layers. A high attention weight alone cannot explain the move."
+        >
+          词元权重是原模型在末位置分配给所选词元的注意力。干预时，在输出投影前将一个头在所有位置的输出置零，继续运行后续层。某个词元的权重高，不能单独说明这个头对落子的影响大。
+        </p>
+        <p
+          data-en="Switches count changes of the top option on eight inputs, using four boards and two orders each. Colors use a linear scale from 0 to 8. Scores come from a three-letter embedding readout and do not measure win rates. Search follows the original two-ply rules."
+        >
+          改选次数统计四个棋局各两种选项顺序下，首选坐标改变的次数。颜色按 0 到 8
+          线性映射。这些数据来自嵌入模型的三选一读出，不能视为胜率。搜索沿用决策对照页的两步规则。
+        </p>
+      </details>
+      <footer class="row">
+        <span>GomokuLens · v0.6</span
+        ><a
+          href="https://github.com/haunted-pickle-orbit/GomokuLens/tree/main/experiments"
+          data-en="Reproduce ↗"
+          >复现实验 ↗</a
+        >
+      </footer>
+    </main>
+  </body>
+</html>

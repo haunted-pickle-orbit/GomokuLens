@@ -1,0 +1,84 @@
+nav.site {
+  gap: 20px;
+}
+.site a,
+.site strong {
+  white-space: nowrap;
+}
+#atlasNav,
+#qk-atlas {
+  color: #6341ac;
+  font-weight: 600;
+}
+#qk-atlas {
+  font-size: 13px;
+}
+#qk-atlas:hover {
+  text-decoration: underline;
+}
+#qkv #qk-links {
+  float: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+#qkv #qk-sweep {
+  margin-right: 0;
+}
+@media (max-width: 1030px) {
+  nav.site {
+    gap: 14px;
+  }
+  .site #goto-matrix {
+    display: none;
+  }
+}
+@media (max-width: 920px) {
+  nav.site {
+    font-size: 13px;
+  }
+  .site .github {
+    display: none;
+  }
+}
+@media (max-width: 760px) {
+  nav.site {
+    display: grid;
+    grid-template-columns: repeat(5, auto);
+    justify-content: space-between;
+    gap: 1px 6px;
+    padding: 7px 0 0;
+  }
+  .site .brand {
+    grid-column: 1/5;
+    grid-row: 1;
+    font-size: 17px;
+    gap: 7px;
+  }
+  .site #lang {
+    grid-area: 1/5/2/6;
+    font-size: 13px;
+  }
+  .site #home,
+  .site #play,
+  .site strong,
+  .site a:not(.brand, .github, #goto-matrix, #lang) {
+    display: block;
+    line-height: 36px;
+  }
+  .site strong {
+    text-align: center;
+  }
+}
+@media (max-width: 420px) {
+  nav.site {
+    font-size: 12px;
+  }
+}
+@media (max-width: 358px) {
+  nav.site {
+    font-size: 11px;
+    column-gap: 3px;
+  }
+}
