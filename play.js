@@ -28,6 +28,32 @@ function outcome(history) {
   return history.length === COUNT ? {winner: 0, line: []} : null;
 }
 
+const MAX_RECORD = 8192;
+function parseRecord(text) {
+  if (typeof text !== 'string' || text.length > MAX_RECORD) throw new Error('size');
+  if (!text.trim()) return [];
+  const parts = text.trim().replace(/\s*[,，]\s*/g, ',').split(/,|\s+/);
+  if (parts.length > COUNT) throw new Error('size');
+  const moves = [], occupied = new Set();
+  for (const token of parts) {
+    const at = moves.length + 1;
+    if (outcome(moves)) throw new Error('finished ' + at);
+    if (!/^[A-Oa-o](?:[1-9]|1[0-5])$/.test(token)) throw new Error('invalid ' + at);
+    const i = token.toUpperCase().charCodeAt(0) - 65 + SIZE * (Number(token.slice(1)) - 1);
+    if (occupied.has(i)) throw new Error('duplicate ' + at);
+    occupied.add(i);
+    moves.push(i);
+  }
+  return moves;
+}
+
+function linkFor(page, moves, english) {
+  // Never share the user's local drive, path or arbitrary URL parameters.
+  const base = new URL(page);
+  const pathname = base.protocol === 'file:' ? './play.html' : base.origin + base.pathname;
+  return pathname + '?moves=' + moves.map(coords).join(',') + (english ? '&lang=en' : '');
+}
+
 function search(history, depth = 3, prune = true) {
   const t = performance.now();
   const board = new Int8Array(COUNT);
@@ -103,12 +129,28 @@ function search(history, depth = 3, prune = true) {
   return {list, depth, prune, nodes, cuts, time: performance.now() - t};
 }
 
-if (typeof module !== 'undefined') module.exports = {search, outcome, coords, lines};
+function readProbe(data, moves, opts, kind) {
+  const same = (a,b) => Array.isArray(a) && a.length === b.length && b.every((x,i) => x === a[i]);
+  const p = data?.probs;
+  if (!same(data?.opts, opts) || opts.length !== 3 ||
+      (data.moves !== undefined && !same(data.moves, moves)) ||
+      (data.modelType !== undefined && data.modelType !== kind) ||
+      !Array.isArray(p) || p.length !== 3 ||
+      p.some(v => !Number.isFinite(v) || v < 0 || v > 1) ||
+      Math.abs(p[0] + p[1] + p[2] - 1) > .0001) {
+    throw Error('invalid-model-result');
+  }
+  const best = p.indexOf(Math.max(...p));
+  return {kind, opts, probs: p, best, i: parseRecord(opts[best])[0]};
+}
+
+if (typeof module !== 'undefined') module.exports = {search, outcome, coords, lines, parseRecord, linkFor, readProbe};
 if (typeof document !== 'undefined') initPlay();
 
 function initPlay() {
   const el = id => document.getElementById(id);
-  const en = new URLSearchParams(location.search).get('lang') === 'en';
+  const params = new URLSearchParams(location.search);
+  const en = params.get('lang') === 'en';
   const tr = (zh, english) => en ? english : zh;
   const lang = {
     home:'Compare', page:'Play', heading:'Play against Minimax',
@@ -118,7 +160,14 @@ function initPlay() {
     four:'4 plies', pruning:'α–β pruning', undo:'Undo', analysis:'White’s decision',
     nodes:'Nodes', cuts:'Cutoffs', time:'Time', how:'How are moves scored?',
     history:'Replay', prev:'Previous', next:'Next',
-    branch:'Scrub to a position. Playing a different move or asking White to reply replaces the rest of the game.'
+    branch:'Select a move or drag the slider under the board. Play a new move or ask White to reply from that position.',
+    records:'Import / Export', share:'Copy position link', close:'Close', numbers:'Move numbers', analyse:'Analyze position',
+    qwen:'Local Qwen · 3 choices', cancel:'Stop waiting',
+    qwenHelp:'When enabled, the model chooses White’s move from three tactical candidates. Search scores are independent.',
+    probNote:'Probabilities within these three options, not win rates.',
+    latest:'Latest', forkText:'Continuing here replaces all later moves.', fork:'Continue here',
+    recordHelp:'Black moves first. Enter A1–O15 coordinates separated by spaces, newlines or commas. Import replaces the game. White responds automatically to an unfinished Black move.',
+    readFile:'Read TXT', download:'Save TXT', copyText:'Copy moves', apply:'Import', manual:'Copy link manually'
   };
   if (en) {
     document.documentElement.lang = 'en';
@@ -139,6 +188,58 @@ function initPlay() {
   el('board').setAttribute('aria-label', tr('十五路棋盘', '15 by 15 board'));
   el('scrub').setAttribute('aria-label', tr('复盘手数', 'Move index'));
   let history = [], cursor = 0, reports = [], preview = null, busy = false, job = 0;
+  let localKind = null, pending = null;
+  el('qwen').checked = false;
+  const localEnabled = () => Boolean(localKind && el('qwen').checked);
+  async function checkLocal() {
+    if (location.hostname !== '127.0.0.1' || location.protocol !== 'http:') return;
+    try {
+      const res = await fetch('/api/status', {mode:'same-origin', redirect:'error', cache:'no-store'});
+      if (!res.ok) return;
+      const status = await res.json();
+      if (status?.ready !== true || !['embedding', 'causal'].includes(status.modelType)) return;
+      localKind = status.modelType;
+      el('kind').textContent = localKind === 'causal' ? tr('生成模型','Causal') : tr('嵌入模型','Embedding');
+      el('qwenControl').hidden = false;
+      render();
+    } catch { /* A static server has no local model. */ }
+  }
+  function cancel() {
+    job++;
+    pending?.abort();
+    pending = null;
+    busy = false;
+  }
+  const currentMoves = () => history.slice(0, cursor);
+  let noticeTimer;
+  function notify(text, error = false) {
+    clearTimeout(noticeTimer);
+    el('notice').textContent = text;
+    el('notice').hidden = !text;
+    el('notice').classList.toggle('error', error);
+    if (!error && text) noticeTimer = setTimeout(() => notify(''), 5500);
+  }
+  function fault(error) {
+    const [reason, at] = error.message.split(' ');
+    const prefix = at ? tr('第 ' + at + ' 手', 'Move ' + at + ' · ') : '';
+    const detail = {
+      invalid: tr('坐标无效，请使用 A1 至 O15。', 'Invalid coordinate. Use A1 to O15.'),
+      finished: tr('已超出终局，请移除多余落子。', 'The game has already ended. Remove subsequent moves.'),
+      duplicate: tr('重复占用已有位置。', 'That intersection is already occupied.'),
+      size: tr('棋谱过长。最多 225 手。', 'Record too long. Maximum 225 moves.'),
+      repeated: tr('链接只能包含一个 moves 参数。', 'The link must contain a single moves parameter.')
+    };
+    return prefix + (detail[reason] || tr('无法读取棋谱。', 'Unable to read the record.'));
+  }
+  function load(moves) {
+    cancel();
+    history = moves;
+    reports = [];
+    cursor = moves.length;
+    preview = null;
+    if (cursor % 2 && !outcome(moves)) reply();
+    else render();
+  }
   const squares = [];
   for (let i = 0; i < COUNT; i++) {
     const button = document.createElement('button');
@@ -149,12 +250,14 @@ function initPlay() {
     squares.push(button);
   }
   for (let i = 0; i < SIZE; i++) {
-    for (const row of [true, false]) {
+    for (const edge of ['left', 'right', 'top', 'bottom']) {
+      const row = edge === 'left' || edge === 'right';
       const tag = document.createElement('span');
       tag.className = 'axis';
+      tag.setAttribute('aria-hidden','true');
       const pos = 100 * (i + .5) / SIZE + '%';
-      tag.style.left = row ? '-2%' : pos;
-      tag.style.top = row ? pos : '-2%';
+      tag.style.left = row ? (edge === 'left' ? '-2%' : '102%') : pos;
+      tag.style.top = row ? pos : (edge === 'top' ? '-2%' : '102%');
       tag.textContent = row ? i + 1 : coords(i)[0];
       el('board').append(tag);
     }
@@ -164,6 +267,7 @@ function initPlay() {
     if (busy || preview || cursor % 2 || history.slice(0, cursor).includes(i)) return;
     const current = history.slice(0, cursor);
     if (outcome(current)) return;
+    notify('');
     history = [...current, i];
     reports.length = cursor + 1;
     cursor++;
@@ -175,18 +279,53 @@ function initPlay() {
     if (busy || !cursor) return;
     const base = cursor % 2 ? cursor : cursor - 1;
     const position = history.slice(0, base);
-    if (outcome(position)) return;
+    if (outcome(currentMoves())) return;
+    const useModel = localEnabled() && cursor % 2 === 1;
+    if (useModel && base > 221) {
+      notify(tr('模型三选一最多支持 221 手。请关闭 Qwen 后让搜索应对。',
+        'The local model supports up to 221 moves. Turn off Qwen and choose Play White to continue.'), true);
+      render();
+      return;
+    }
+    notify('');
     const ticket = ++job;
+    const controller = useModel ? new AbortController() : null;
+    pending = controller;
     busy = true;
     preview = null;
     render();
-    setTimeout(() => {
+    setTimeout(async () => {
       if (ticket !== job) return;
       const result = search(position, Number(el('depth').value), el('prune').checked);
+      if (useModel) {
+        const timeout = setTimeout(() => controller.abort(), 45000);
+        try {
+          const moves = position.map(coords), opts = GomokuLab.shortlist(moves);
+          const res = await fetch('/api/probe', {
+            method:'POST', mode:'same-origin', redirect:'error', signal:controller.signal,
+            headers:{'Content-Type':'application/json'}, body:JSON.stringify({moves, opts})
+          });
+          if (!res.ok) throw Error('probe');
+          result.model = readProbe(await res.json(), moves, opts, localKind);
+        } catch {
+          if (ticket !== job) return;
+          pending = null;
+          busy = false;
+          notify(tr('模型未返回有效结果，白棋尚未落子。请重试，或关闭 Qwen 后点击“让白棋应对”。',
+            'No valid model result. White has not moved. Retry or turn off Qwen and choose Play White.'), true);
+          render();
+          return;
+        } finally { clearTimeout(timeout); }
+        if (ticket !== job) return;
+        pending = null;
+      }
       if (cursor % 2) {
         reports.length = base + 1;
-        history = [...position, result.list[0].i];
+        history = [...position, result.model?.i ?? result.list[0].i];
         cursor++;
+      } else {
+        // Reanalyze the last position without rewriting who actually moved.
+        result.model = reports[base]?.model;
       }
       reports[base] = result;
       busy = false;
@@ -195,8 +334,8 @@ function initPlay() {
   }
 
   function go(n) {
-    job++;
-    busy = false;
+    cancel();
+    notify('');
     preview = null;
     cursor = Math.max(0, Math.min(n, history.length));
     render();
@@ -205,15 +344,33 @@ function initPlay() {
   function render() {
     const current = history.slice(0, cursor);
     const reportAt = cursor % 2 ? cursor : cursor - 1;
-    const report = busy ? null : reports[reportAt];
+    const report = busy || cursor % 2 === 1 ? null : reports[reportAt];
     const end = outcome(current);
     const displayed = preview ? [...history.slice(0, reportAt), ...preview.path] : current;
     const visibleWin = outcome(displayed);
     const canPlay = !busy && !preview && !end && !(cursor % 2);
+    el('language').href = linkFor(location.href, current, !en);
+    el('fork').hidden = busy || Boolean(preview) || cursor === history.length;
+    el('latest').disabled = busy || cursor === history.length;
+    const qwen = localEnabled();
+    el('cancelProbe').hidden = !pending;
+    el('qwen').disabled = busy && !pending;
+    document.querySelector('[data-i=heading]').textContent = qwen ? tr('与本地 Qwen 对弈','Play against local Qwen') : tr('与搜索算法对弈','Play against Minimax');
+    document.querySelector('[data-i=machine]').textContent = qwen ? tr('Qwen · 白棋','Qwen · White') : tr('搜索 · 白棋','Search · White');
+    el('lab').hidden = !localKind || busy || Boolean(preview) || reportAt < 1 || reportAt > 221 || (Boolean(end) && cursor % 2 === 1);
+    if (!el('lab').hidden) {
+      const data = current.slice(0, reportAt).map(coords).join(',');
+      el('analyse').href = './index.html?moves=' + data + (en ? '&lang=en' : '');
+      el('labHelp').textContent = cursor % 2
+        ? tr('在决策对照中分析当前局面的白棋应对。','Compare White’s replies to this position.')
+        : tr('回退一手，分析白棋落子前的局面。','Analyze the position one move before White played.');
+    }
+    for (const id of ['records', 'share']) el(id).disabled = busy || Boolean(preview);
     el('status').textContent = preview ? tr('模拟路线', 'Projected line')
+      : pending ? tr('等待本地 Qwen…', 'Waiting for Qwen…')
       : busy ? tr('白棋正在搜索…', 'White is searching…')
       : end ? (end.winner === 1 ? tr('白棋获胜','White wins') : end.winner === -1 ? tr('黑棋获胜','Black wins') : tr('和棋','Draw'))
-      : cursor % 2 ? tr('复盘 · 等待白棋应对','Replay · White to move') : tr('轮到你 · 黑棋','Your turn · Black');
+      : cursor % 2 ? tr('等待白棋应对','White to move') : tr('轮到你 · 黑棋','Your turn · Black');
     el('turn').textContent = tr('第 ' + cursor + ' 手', 'Move ' + cursor) + (cursor ? ' · ' + coords(current.at(-1)) : '');
     el('previewNote').hidden = !preview;
     el('line').textContent = preview ? preview.path.map(coords).join(' → ') : '';
@@ -229,12 +386,20 @@ function initPlay() {
       if (preview && n >= reportAt) {
         stone.textContent = n - reportAt + 1;
         stone.classList.add('variation');
-      } else if (n === displayed.length - 1) stone.classList.add('recent');
+      } else {
+        if (n === displayed.length - 1) stone.classList.add('recent');
+        if (el('numbers').checked) {
+          stone.classList.add('numbered');
+          stone.textContent = n + 1;
+          if (n >= 99) stone.classList.add('wide');
+        }
+      }
       b.append(stone);
     });
     el('undo').disabled = cursor === 0 || busy;
     el('suggest').disabled = busy || cursor === 0 || Boolean(end);
     el('suggest').textContent = cursor % 2 ? tr('让白棋应对', 'Play White') : tr('重新分析', 'Reanalyze');
+    if (cursor % 2 && qwen) el('suggest').textContent = tr('让 Qwen 应对','Play Qwen');
     for (const id of ['depth','prune']) el(id).disabled = busy;
     el('prev').disabled = busy || cursor === 0;
     el('next').disabled = busy || cursor === history.length;
@@ -256,13 +421,30 @@ function initPlay() {
     if (active) el('history').scrollTop = active.offsetTop - el('history').firstChild.offsetTop - 35;
     el('source').textContent = report ? tr('第 ' + (reportAt + 1) + ' 手', 'Move ' + (reportAt + 1)) +
       ' · d=' + report.depth + (report.prune ? ' · αβ' : ' · Minimax') : '';
+    const model = report?.model;
+    el('modelReport').hidden = !model;
+    el('modelScores').replaceChildren();
+    el('modelDecision').textContent = '';
+    if (model) {
+      el('modelDecision').textContent = tr('Qwen 落子 ','Qwen played ') + coords(model.i);
+      model.probs.forEach((v,i) => {
+        const option = document.createElement('span');
+        option.className = model.best === i ? 'best' : '';
+        option.textContent = model.opts[i] + ' ' + (100*v).toFixed(1) + '%';
+        el('modelScores').append(option);
+      });
+    }
+    el('searchPick').hidden = !report;
+    el('searchPick').textContent = report ? tr('搜索推荐 ','Search pick ') + coords(report.list[0].i) : '';
     el('nodes').textContent = report ? report.nodes.toLocaleString() : '—';
     el('cuts').textContent = report ? report.cuts.toLocaleString() : '—';
     el('time').textContent = report ? report.time.toFixed(1) + ' ms' : '—';
     el('choices').replaceChildren();
     el('hint').textContent = report ? tr('点击候选点预览模拟路线。重新分析不会改动已落下的棋子。','Select a candidate to preview its line. Reanalysis keeps played stones in place.')
       : busy ? tr('正在比较候选点。','Comparing candidates…') : end ? tr('用下方棋谱回看。','Use Replay to revisit a position.')
-      : tr('在棋盘落子后，这里会显示白棋的候选点和评分。','Play a move to see White’s candidates and scores.');
+      : cursor ? (cursor % 2 ? tr('点击“让白棋应对”计算下一手。', 'Choose Play White to calculate the reply.')
+        : tr('点击“重新分析”可检查上一手白棋的候选路线。', 'Reanalyze to inspect White’s last move.'))
+        : tr('在棋盘落子后，这里会显示白棋的候选点和评分。','Play a move to see White’s candidates and scores.');
     if (report) report.list.slice(0, 4).forEach(row => {
       const b = document.createElement('button');
       b.setAttribute('aria-pressed', row === preview);
@@ -285,9 +467,103 @@ function initPlay() {
   };
   el('prev').onclick = () => go(cursor - 1);
   el('next').onclick = () => go(cursor + 1);
+  el('latest').onclick = () => go(history.length);
+  el('cancelProbe').onclick = () => {
+    if (!pending) return;
+    go(cursor);
+    notify(tr('已取消等待，白棋尚未落子。','Stopped waiting. White has not moved.'));
+  };
+  el('qwen').onchange = () => {
+    if (pending) el('cancelProbe').click();
+    else { notify(''); render(); }
+  };
+  el('numbers').onchange = render;
+  el('branch').onclick = () => {
+    if (cursor % 2) return reply();
+    history = currentMoves();
+    reports.length = cursor + 1;
+    render();
+  };
   el('scrub').oninput = e => go(Number(e.target.value));
   el('suggest').onclick = reply;
   el('back').onclick = () => go(cursor);
-  el('restart').onclick = () => {history = []; reports = []; go(0)};
-  render();
+  el('restart').onclick = () => {notify(''); load([])};
+  el('share').onclick = async () => {
+    const value = linkFor(location.href, currentMoves(), en);
+    try {
+      await navigator.clipboard.writeText(value);
+      notify(location.protocol === 'file:'
+        ? tr('已复制相对链接，请从同一项目目录打开。', 'Copied relative link. Open from the same project folder.')
+        : tr('已复制当前局面的链接。', 'Position link copied.'));
+    } catch {
+      el('manualText').value = value;
+      el('manual').showModal();
+      el('manualText').select();
+    }
+  };
+  el('closeManual').onclick = () => el('manual').close();
+  const input = el('recordInput');
+  const message = el('recordMessage');
+  el('records').onclick = () => {
+    input.value = currentMoves().map(coords).join(' ');
+    message.textContent = '';
+    el('recordDialog').showModal();
+    input.select();
+  };
+  input.oninput = () => { message.textContent = ''; };
+  el('closeRecords').onclick = () => el('recordDialog').close();
+  el('readFile').onclick = () => el('recordFile').click();
+  el('recordFile').onchange = async e => {
+    const file = e.target.files[0];
+    if (!file) return;
+    e.target.value = '';
+    try {
+      if (file.size > MAX_RECORD) throw new Error('size');
+      input.value = await file.text();
+      message.textContent = '';
+    } catch (error) { message.textContent = fault(error); }
+  };
+  async function useText(action) {
+    message.textContent = '';
+    let moves;
+    try {
+      moves = parseRecord(input.value);
+      if (!moves.length) {
+        message.textContent = tr('请输入至少一个坐标。', 'Enter at least one coordinate.');
+        return;
+      }
+    } catch (error) { message.textContent = fault(error); return; }
+    const text = moves.map(coords).join(' ');
+    if (action === 'load') {
+      el('recordDialog').close();
+      notify(tr('已导入 ' + moves.length + ' 手。', 'Imported ' + moves.length + ' moves.'));
+      load(moves);
+    } else if (action === 'copy') {
+      input.value = text;
+      try {
+        await navigator.clipboard.writeText(text);
+        message.textContent = tr('已复制棋谱。', 'Moves copied.');
+      } catch {
+        input.select();
+        message.textContent = tr('已选中棋谱，请手动复制。', 'Moves selected. Copy them manually.');
+      }
+    } else {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([text + '\n'], {type:'text/plain;charset=utf-8'}));
+      a.download = 'gomoku-' + moves.length + '.txt';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    }
+  }
+  el('import').onclick = () => useText('load');
+  el('copyRecord').onclick = () => useText('copy');
+  el('export').onclick = () => useText('download');
+  try {
+    if (params.getAll('moves').length > 1) throw new Error('repeated');
+    load(parseRecord(params.get('moves') || ''));
+  } catch (error) {
+    load([]);
+    notify(fault(error), true);
+  }
+  checkLocal();
 }

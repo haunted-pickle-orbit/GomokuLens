@@ -1,19 +1,39 @@
 # GomokuLens
 
-**Does the same move still look good when you rename it?** Compare a transformer’s letter scores with a two-ply game tree, then play out the disagreement.
+**One board, two decisions.** A transformer picks F7. A short search finds J8. Try either move and see which one lets Black win immediately.
 
 [English demo](https://haunted-pickle-orbit.github.io/GomokuLens/?lang=en) · [中文体验](https://haunted-pickle-orbit.github.io/GomokuLens/) · [Play against search](https://haunted-pickle-orbit.github.io/GomokuLens/play.html?lang=en) · [实验复现](experiments/README.md)
 
 ![A letter probe prefers F7. Minimax finds that Black can immediately win at J8.](docs/compare.png)
 
+**v0.2** · [Explore all 32 runs](https://haunted-pickle-orbit.github.io/GomokuLens/?lang=en#results) · [Take over as Black after F7](https://haunted-pickle-orbit.github.io/GomokuLens/play.html?lang=en&moves=F8,E8,G8,G7,H8,H7,I8,F7) · [Run a local Qwen opponent](experiments/LIVE.md)
+
 ## Try it in 30 seconds
 
 1. Open **Block a four**. With reordered choices, the purple circle points to **F7**. Try A. Black wins at **J8**.
-2. Reset and try C. White blocks the immediate loss. This is a defensive move, not a proof that White will win.
+2. Reset and try C, or press **Compare lines** to replay both branches. White blocks the immediate loss. This is a defensive move, not a proof that White will win.
 3. Turn off **Reorder choices**. The same position now produces **J8** from the model probe. Inspect the Chinese prompt, logits and attention maps. The interface language never changes the model input.
 4. Rotate or mirror the position, or [switch off one attention head](https://haunted-pickle-orbit.github.io/GomokuLens/?lang=en&p=2&swap=0&view=3). Compare the selected points in the original coordinates.
 
 **Offline:** download the [source ZIP](https://github.com/haunted-pickle-orbit/GomokuLens/archive/refs/heads/main.zip), extract it and open `index.html`. No build, account, GPU or API key is needed for the demo. The browser evaluates the search locally and displays recorded model runs. Imported JSON stays in your tab.
+
+## Play against a local model
+
+The public demo uses recorded model runs and live browser search. With a local Qwen3 checkpoint you can also let a model play White. After [setting up the Python dependencies and model](experiments/README.md), run:
+
+```sh
+python experiments/live.py --open-browser
+```
+
+On Windows, double-click `start-local.cmd`. Enable **Local Qwen · 3 choices** in Play. A tactical heuristic proposes three legal moves, the model picks one, and Minimax computes an independent reference move. Click **Analyze position** to inspect both prompt orders. The local service listens on 127.0.0.1. If inference fails, you can retry or explicitly switch back to search.
+
+<details>
+<summary>See a live local game with the embedding model</summary>
+
+![Live Qwen predicts F7 and Minimax predicts J8 after seven moves.](docs/local-play.png)
+
+Here the shortlist is J8, K8, F7. The lab’s bundled example uses a different shortlist. Compare probabilities only for identical prompts.
+</details>
 
 ## What is measured?
 
@@ -29,9 +49,11 @@ The bundled data is a **constrained embedding probe**, not a chat model’s priv
 
 同一棋局，改变候选顺序，模型还会选同一个点吗？首局黑棋 F8 到 I8 已连四，E8 被白棋封住。打开「调换选项顺序」，试下模型选的 F7，再试搜索选的 J8，就能看到两步内的区别。
 
-- **决策对照**可切换四个棋局、旋转、镜像和注意力头干预。首选落点会映射回原棋盘，便于比较。
+- **决策对照**可以逐步演示分歧，点击词元观察不同层的注意力变化。可切换四个棋局、旋转、镜像和注意力头干预。首选落点会映射回原棋盘，便于比较。
 - **人机对弈**可调深度、开关剪枝，查看候选路线，退回历史局面重新落子。
 - **本地实验**支持用自己的稠密 Qwen3 生成模型计算三个候选字母的分数，在页面底部导入实验文件。内置样本来自嵌入版，三选一概率不等于胜率。
+
+准备好本机依赖和权重后，Windows 双击 `start-local.cmd`，勾选「本地 Qwen 三选一」。你执黑，模型执白。点击「分析此局」，可以把白棋落子前的棋盘带回实验页。公开网页只运行本地搜索、展示预录模型数据。详见[本机实时推理](experiments/LIVE.md)。
 
 ## Reproduce and test
 
@@ -47,7 +69,9 @@ python experiments/infer.py --causal-model ../models/Qwen3-0.6B --output runs/lo
 Open **Import a local experiment** to inspect the resulting eight records. For the bundled embedding experiment, use the pinned checkpoint described in the guide. Test the JavaScript implementation with Node.js 20+.
 
 ```sh
-node --test tests/lens.test.cjs tests/play.test.cjs
+node --test tests/lens.test.cjs tests/play.test.cjs tests/lab.test.cjs
+python -B -m unittest discover -s experiments
+python experiments/compare.py --csv runs-summary.csv
 ```
 
 Design references: [Transformer Explainer](https://poloclub.github.io/transformer-explainer/), [ChessformerLens](https://github.com/chessformer-lens/chessformer_lens) and [Berkeley CS188 · Minimax](https://inst.eecs.berkeley.edu/~cs188/textbook/games/minimax.html).

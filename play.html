@@ -1,10 +1,13 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23087e70'/%3E%3Ccircle cx='10' cy='10' r='6' fill='white'/%3E%3Ccircle cx='22' cy='22' r='6' fill='%23202d2b'/%3E%3C/svg%3E">
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>GomokuLens · 人机对弈</title>
   <link rel="stylesheet" href="play.css">
+  <script defer src="search.js"></script>
+  <script defer src="lab.js"></script>
   <script defer src="play.js"></script>
 </head>
 <body>
@@ -19,19 +22,45 @@
 <main>
   <div class="heading">
     <div><h1 data-i="heading">与搜索算法对弈</h1><p data-i="rule">你执黑先行。自由五子棋，横、竖或斜向连成五子及以上即胜。</p></div>
-    <button id="restart" data-i="newGame">新对局</button>
+    <div class="toolbar">
+      <button id="records" data-i="records">导入 / 导出</button>
+      <button id="share" data-i="share">复制局面链接</button>
+      <button id="restart" data-i="newGame">新对局</button>
+    </div>
   </div>
+  <div id="notice" role="status" hidden></div>
   <div class="layout">
     <section class="field">
-      <div class="between"><b id="status" aria-live="polite"></b><span id="turn"></span></div>
+      <div class="between">
+        <b id="status" aria-live="polite"></b><span id="turn"></span>
+        <label class="order"><input type="checkbox" id="numbers"> <span data-i="numbers">显示手数</span></label>
+      </div>
       <div class="board-shell">
         <div id="board" role="group"></div>
       </div>
       <div id="previewNote" hidden><span id="line"></span><button id="back" data-i="back">退出预览</button></div>
       <div class="legend"><span><i class="black"></i><span data-i="human">你 · 黑棋</span></span><span><i class="white"></i><span data-i="machine">搜索 · 白棋</span></span><span><i class="latest"></i><span data-i="last">上一手</span></span></div>
+      <div class="replay">
+        <button id="prev" data-i="prev">上一步</button>
+        <input id="scrub" type="range" value="0" min="0" max="0">
+        <button id="next" data-i="next">下一步</button>
+        <button id="latest" data-i="latest">回到最新</button>
+      </div>
+      <div id="fork" hidden>
+        <p data-i="forkText">从这里重下会替换后续棋谱。</p>
+        <button id="branch" data-i="fork">从此处继续</button>
+      </div>
     </section>
     <aside>
       <section>
+        <div id="qwenControl" hidden>
+          <div class="between">
+            <label><input type="checkbox" id="qwen" autocomplete="off"> <span data-i="qwen">本地 Qwen 三选一</span></label>
+            <span id="kind"></span>
+          </div>
+          <p data-i="qwenHelp">启用后由模型从 3 个攻防候选中选白棋落点。搜索独立给出参考走法。</p>
+          <button id="cancelProbe" hidden data-i="cancel">取消等待</button>
+        </div>
         <div class="between"><h2 data-i="method">搜索设置</h2><span class="sub">Minimax</span></div>
         <div class="filters">
           <label><span data-i="depth">搜索深度</span><select id="depth">
@@ -45,9 +74,19 @@
           <button id="undo" data-i="undo">悔棋</button>
           <button id="suggest" class="primary">重新分析</button>
         </div>
+        <div id="lab" hidden>
+          <a id="analyse" href="./index.html" data-i="analyse">分析此局</a>
+          <p id="labHelp"></p>
+        </div>
       </section>
       <section>
         <div class="between"><h2 data-i="analysis">白棋决策</h2><span class="sub" id="source"></span></div>
+        <div id="modelReport" hidden>
+          <b id="modelDecision"></b>
+          <div id="modelScores"></div>
+          <p data-i="probNote">三个候选间的相对概率，不代表胜率。</p>
+        </div>
+        <p id="searchPick" hidden></p>
         <dl>
           <div><dt data-i="nodes">访问节点</dt><dd id="nodes">—</dd></div>
           <div><dt data-i="cuts">剪枝次数</dt><dd id="cuts">—</dd></div>
@@ -59,16 +98,34 @@
       </section>
       <section>
         <div class="between"><h2 data-i="history">棋谱复盘</h2><span id="position" class="sub"></span></div>
-        <div class="replay">
-          <button id="prev" data-i="prev">上一步</button>
-          <input id="scrub" type="range" value="0" min="0" max="0">
-          <button id="next" data-i="next">下一步</button>
-        </div>
         <div id="history"></div>
-        <p data-i="branch">拖动进度条回看。回到黑方回合落子，或让白棋重新应对，就会改写后续棋谱。</p>
+        <p data-i="branch">点选棋谱或拖动棋盘下方进度条。随时从历史局面重新落子，或让白棋改走。</p>
       </section>
     </aside>
   </div>
 </main>
+<dialog id="recordDialog" aria-labelledby="recordTitle">
+  <div class="between">
+    <h2 id="recordTitle" data-i="records">导入 / 导出</h2>
+    <button id="closeRecords" data-i="close">关闭</button>
+  </div>
+  <p data-i="recordHelp">黑先白后，按落子顺序输入 A1 至 O15 的坐标，以空格、换行或逗号分隔。导入会替换原棋谱，奇数手的未完局由电脑补白。</p>
+  <textarea id="recordInput" aria-labelledby="recordTitle" rows="5" spellcheck="false" placeholder="F8 E8 G8 G7 H8 H7 I8 J8"></textarea>
+  <p id="recordMessage" role="status"></p>
+  <div class="toolbar">
+    <button id="readFile" data-i="readFile">读取 TXT</button>
+    <input type="file" id="recordFile" hidden accept=".txt,text/plain">
+    <button id="export" data-i="download">下载棋谱</button>
+    <button id="copyRecord" data-i="copyText">复制坐标</button>
+    <button id="import" class="primary" data-i="apply">导入棋谱</button>
+  </div>
+</dialog>
+<dialog id="manual" aria-labelledby="manualTitle">
+  <div class="between">
+    <h2 id="manualTitle" data-i="manual">手动复制链接</h2>
+    <button id="closeManual" data-i="close">关闭</button>
+  </div>
+  <textarea id="manualText" aria-labelledby="manualTitle" rows="4" readonly></textarea>
+</dialog>
 </body>
 </html>

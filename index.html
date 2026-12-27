@@ -1,6 +1,10 @@
 <!doctype html>
 <html lang="zh-CN">
   <head>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23087e70'/%3E%3Ccircle cx='10' cy='10' r='6' fill='white'/%3E%3Ccircle cx='22' cy='22' r='6' fill='%23202d2b'/%3E%3C/svg%3E"
+    />
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>GomokuLens · 模型与搜索的决策对照</title>
@@ -11,6 +15,7 @@
     <link rel="stylesheet" href="./lens.css" />
     <script defer src="./samples.js"></script>
     <script defer src="./search.js"></script>
+    <script defer src="./lab.js"></script>
     <script defer src="./lens.js"></script>
   </head>
   <body>
@@ -21,7 +26,8 @@
         >
         <strong aria-current="page">决策对照</strong>
         <a id="play" href="./play.html">人机对弈</a>
-        <a id="lang" href="?lang=en" lang="en">English</a>
+        <a id="goto-matrix" href="#results">实验结果</a
+        ><a id="lang" href="?lang=en" lang="en">English</a>
         <a class="github" href="https://github.com/haunted-pickle-orbit/GomokuLens">GitHub ↗</a>
       </nav>
     </header>
@@ -47,6 +53,33 @@
           <label><input id="d15-swap" type="checkbox" />调换选项顺序</label>
         </div>
       </div>
+
+      <section id="live" hidden>
+        <form id="probe">
+          <label
+            ><span id="moves-label"></span
+            ><input
+              id="moves"
+              type="text"
+              maxlength="1060"
+              placeholder="F8 E8 G8 G7 H8 H7 I8"
+              required
+          /></label>
+          <label
+            ><span id="options-label"></span
+            ><input id="options" type="text" maxlength="32" placeholder="I7 J8 F7"
+          /></label>
+          <button type="submit" id="run"></button>
+        </form>
+        <div id="probe-status" role="status"></div>
+      </section>
+      <section class="compare-status">
+        <strong id="match"></strong><span id="why"></span>
+        <div class="viz-row">
+          <button id="tour"></button><button id="step" aria-label="下一步 / Next move"></button
+          ><a id="carry"></a>
+        </div>
+      </section>
       <div class="grid">
         <section class="boardCol">
           <div class="duo">
@@ -85,6 +118,7 @@
       <div class="check">
         <div class="viz-row" id="d15-try"></div>
         <div class="reading" aria-live="polite" id="d15-verdict"></div>
+        <button id="share"></button>
       </div>
       <div id="d15-comp" class="small"></div>
       <div class="examine">
@@ -106,6 +140,15 @@
           <div class="small" id="d15-meaning"></div>
         </section>
       </div>
+      <section id="results">
+        <div class="duo">
+          <h2 id="summary-heading"></h2>
+          <button id="csv">CSV ↓</button>
+        </div>
+        <p id="summary-note"></p>
+        <div id="matrix"></div>
+        <p id="summary-legend"></p>
+      </section>
       <details class="details">
         <summary>原始提示词、模型分数与搜索评分规则</summary>
         <div class="desc medium" id="d15-raw" lang="zh-CN"></div>
@@ -130,8 +173,9 @@
         />
         <span id="d15-msg" role="status"></span>
       </details>
+      <p id="server-note"></p>
       <footer class="duo">
-        <span>GomokuLens · v0.1</span
+        <span>GomokuLens · v0.2</span
         ><a href="https://github.com/haunted-pickle-orbit/GomokuLens/tree/main/experiments"
           >复现实验 ↗</a
         >

@@ -2,6 +2,33 @@
 
 脚本在本地对 4 个棋局各做 2 次前向计算。每局第二次把选项按 C、A、B 的顺序重新标成 A、B、C。比较两次的**落点**，可以检查同一棋局只改选项顺序时，首选是否保持不变。4 个案例适合演示，无法据此估计模型的总体棋力。
 
+## 直接统计现有实验
+
+在项目根目录运行 [compare.py](compare.py) 即可读取内置的 32 条记录。只用 Python 标准库，不需要安装依赖或加载模型。脚本仅读取 [samples.js](../samples.js) 中的 JSON 数组，不执行 JavaScript。
+
+```sh
+python experiments/compare.py
+python experiments/compare.py --csv ../runs/summary.csv
+python -m unittest discover -s experiments
+```
+
+| 条件 | 换序后改变首选 | 和原始条件相比改变首选 | 挡横线 J8 | 白棋成五 K7 | 堵斜线 H8 | 战术题总正确率 |
+|---|---:|---:|---:|---:|---:|---:|
+| 原始 | 4/4 | — | 1/2 | 1/2 | 1/2 | 3/6 |
+| 顺时针 90° | 2/4 | 5/8 | 0/2 | 0/2 | 0/2 | 0/6 |
+| 左右镜像 | 3/4 | 4/8 | 0/2 | 1/2 | 1/2 | 2/6 |
+| 屏蔽第 14 层第 3 个头 | 4/4 | 2/8 | 1/2 | 1/2 | 1/2 | 3/6 |
+
+首选按三项权重的最大值确定，并列时取靠前的选项。脚本先核对棋谱和选项顺序，再将首选映射回原棋盘坐标。第一列统计每种条件下的 4 对换序，第二列固定题号和排列，和原始条件逐条比较。前三局各有一个直接获胜或必须防守的点，每局两种排序各计一次。第四局开局没有唯一答案，仅计入首选变化，不计入正确率。
+
+也可对照自己用下文命令生成的文件。`--original` 可单独使用，其他条件可按需加入。`--rotated` 识别 90°、180° 或 270°，`--mirrored` 对应单独的左右镜像。请在同一模型和设置下每次只改变一个因素。文件中的模型类型和维度不足以唯一确定权重版本。
+
+```sh
+python experiments/compare.py --original ../runs/original.json --rotated ../runs/rotated.json --mirrored ../runs/mirrored.json --ablated ../runs/ablated.json --csv ../runs/details.csv
+```
+
+CSV 每个输入一行。`observed` 是当时棋盘上的首选，`mapped` 是原棋盘坐标。第四局的 `target` 和 `correct` 为空。`changed_by_reorder` 仅在每对的第二行记录。脚本拒绝覆盖已有 CSV。
+
 ## 环境与模型
 
 在项目根目录运行以下命令。建议使用 Python 3.12 和单独的虚拟环境。依赖版本见 [requirements.txt](requirements.txt)。如需 GPU，请使用与设备匹配的 PyTorch 版本。

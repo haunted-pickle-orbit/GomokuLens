@@ -4,7 +4,8 @@
     q = (s) => root.querySelector(s),
     el = (k) => q('#d15-' + k);
   const { key, WIN, search, bestOf, transform } = GomokuSearch,
-    abc = 'ABC', letters = 'ABCDEFGHIJKLMNO';
+    abc = 'ABC',
+    letters = 'ABCDEFGHIJKLMNO';
   const params = new URLSearchParams(location.search);
   const en = params.get('lang') === 'en',
     T = (zh, english) => (en ? english : zh);
@@ -51,7 +52,8 @@
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     while (walker.nextNode()) {
       const n = walker.currentNode;
-      if (Object.hasOwn(english, n.data.trim())) n.data = english[n.data.trim()];
+      if (Object.hasOwn(english, n.data.trim().replace(/[\r\n\t ]+/g, ' ')))
+        n.data = english[n.data.trim().replace(/[\r\n\t ]+/g, ' ')];
     }
     document.getElementById('lang').textContent = '中文';
     document.getElementById('lang').lang = 'zh-CN';
@@ -102,15 +104,347 @@
     '" text-anchor="middle">' +
     t +
     '</text>';
+  const id = (s) => document.getElementById(s);
+  const local = location.hostname === '127.0.0.1' && location.protocol === 'http:';
+  let replay = 0,
+    step = 0,
+    reply = true,
+    liveRows = null;
+  const trialPath = () => GomokuLab.frames(R, pick, d.opts.indexOf(alg));
+  function pause() {
+    clearInterval(replay);
+    replay = 0;
+    id('tour').textContent = T('▶ 演示两条路线', '▶ Compare lines');
+  }
+  function moveStep() {
+    const frames = trialPath();
+    step = (step + 1) % frames.length;
+    const frame = frames[step];
+    preview = frame.i;
+    reply = frame.reply;
+    if (step === frames.length - 1) pause();
+    paintTrial();
+    save();
+  }
+  id('tour').onclick = () => {
+    if (replay) {
+      pause();
+      return;
+    }
+    if (step >= trialPath().length - 1 || step === 0) {
+      step = 0;
+      moveStep();
+    }
+    if (step < trialPath().length - 1) {
+      replay = setInterval(moveStep, 1700);
+      id('tour').textContent = T('Ⅱ 暂停', 'Ⅱ Pause');
+    }
+  };
+  id('step').onclick = () => {
+    pause();
+    moveStep();
+  };
+  function syncStatus() {
+    const a = R[preview],
+      same = ai === alg,
+      tie = R.every((x) => x.v === R[0].v);
+    const who = a
+      ? a.s === ai && a.s === alg
+        ? T('共同选择', 'Both')
+        : a.s === ai
+          ? T('模型路线', 'Model')
+          : a.s === alg
+            ? T('搜索路线', 'Search')
+            : T('其他路线', 'Alternative')
+      : tie
+        ? T('搜索同分', 'Search tie')
+        : same
+          ? T('选择一致', 'Agreement')
+          : T('选点分歧', 'Disagreement');
+    id('match').textContent = who;
+    const test = R[pick];
+    const info =
+      test.v === -WIN
+        ? T(
+            '白下 ' + ai + '，黑下 ' + test.reply + ' 就能获胜。',
+            'After White ' + ai + ', Black wins at ' + test.reply + '.',
+          )
+        : test.now === WIN
+          ? T('白下 ' + ai + ' 就能连五。', 'White wins at ' + ai + '.')
+          : bestOf(R).now === WIN
+            ? T(
+                '搜索发现白棋下 ' + alg + ' 可立即获胜。',
+                'Search finds an immediate win at ' + alg + '.',
+              )
+            : tie
+              ? T(
+                  '三个候选得分相同，搜索按坐标顺序选点。',
+                  'All three moves tie. Search breaks ties by coordinate.',
+                )
+              : T(
+                  '模型选 ' + ai + '，搜索选 ' + alg + '。',
+                  'Model picks ' + ai + '; search picks ' + alg + '.',
+                );
+    id('why').textContent = !a
+      ? info
+      : T('白 ' + a.s, 'White ' + a.s) +
+        (a.reply && reply ? T(' → 黑 ', ' → Black ') + a.reply : '') +
+        ' · ' +
+        (reply || !a.reply ? score(a.v) : T('等待黑方应手', 'Awaiting Black'));
+    if (!replay)
+      id('tour').textContent =
+        step > 0 && step < trialPath().length - 1
+          ? T('▶ 继续', '▶ Resume')
+          : same
+            ? T('▶ 演示应对', '▶ Replay')
+            : T('▶ 演示分歧', '▶ Compare lines');
+    id('step').textContent =
+      step === trialPath().length - 1 ? T('回到原局', 'Reset') : T('下一步 →', 'Next →');
+    const move = a?.s ?? alg;
+    const link = new URL('./play.html', location.href);
+    link.searchParams.set('moves', [...d.moves, move].join(','));
+    if (en) link.searchParams.set('lang', 'en');
+    id('carry').href = link.href;
+    id('carry').textContent = T('白走 ' + move + ' 后接手黑棋 ↗', 'Play after ' + move + ' ↗');
+    if (R.find((t) => t.s === move).now === WIN)
+      id('carry').textContent = T('复盘白胜局 ↗', 'Replay win ↗');
+    id('share').hidden = view > 3;
+    id('share').textContent = T('复制链接', 'Copy link');
+    id('share').onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        id('share').textContent = T('已复制', 'Copied');
+      } catch {
+        window.prompt(T('复制以下链接', 'Copy this link'), shareUrl);
+      }
+    };
+    document
+      .querySelectorAll('#matrix button')
+      .forEach((b) =>
+        b.setAttribute('aria-pressed', b.dataset.addr === view + ':' + (scene * 2 + Number(swap))),
+      );
+  }
+  let tokenIndex = -1;
+  function tokenInfo() {
+    const focus = q('#token-focus');
+    const j = tokenIndex;
+    focus.hidden = j < 0;
+    if (j < 0) return;
+    focus.replaceChildren();
+    const b = document.createElement('b');
+    b.textContent = '#' + (j + 1) + '「' + d.tokens[j] + '」 · ID ' + d.ids[j];
+    focus.append(b);
+    d.attn.forEach((weights, k) => {
+      const t = document.createElement('span');
+      t.textContent = layerTitle(layers()[k]) + '  ' + (weights[j] * 100).toFixed(2) + '%';
+      if (layer === k) t.className = 'ai strong';
+      focus.append(t);
+    });
+  }
+  let shareUrl = '';
+  const summary = GomokuLab.summary(views);
+  function report() {
+    id('goto-matrix').textContent = T('实验结果', 'Results');
+    id('summary-heading').textContent = T(
+      '32 次推理，哪些选择变了？',
+      'What changed across 32 runs?',
+    );
+    id('summary-note').textContent = T(
+      '每对格子是同一局面的原顺序与换序结果。点击坐标，回到对应局面。',
+      'Each pair shows the same position before and after reordering. Select a point to inspect that run.',
+    );
+    id('summary-legend').textContent = T(
+      '✓ 找到唯一战术点　× 错过战术点　· 开局无唯一解。命中只统计前三题，换序变化统计全部四题。',
+      '✓ Forced move found　× Missed　· No unique opening. Hits exclude the opening. Flips count all four pairs.',
+    );
+    const fmt = (v) =>
+      [
+        T('原局', 'Original'),
+        T('旋转 90°', 'Rotate 90°'),
+        T('左右镜像', 'Mirror'),
+        T('关闭 L14 H3', 'Ablate L14 H3'),
+      ][v];
+    const labels = en
+      ? ['Condition', 'Block', 'Win', 'Gap', 'Opening', 'Hits', 'Flips']
+      : ['实验条件', '挡四', '成五', '补斜线', '开局', '命中', '换序变化'];
+    const table = document.createElement('table');
+    const header = table.createTHead().insertRow();
+    labels.forEach((s) => {
+      const th = document.createElement('th');
+      th.textContent = s;
+      header.append(th);
+    });
+    const body = table.createTBody();
+    summary.forEach(({ cells, hits, flips }, v) => {
+      const row = body.insertRow();
+      row.insertCell().textContent = fmt(v);
+      for (let j = 0; j < 4; j++) {
+        const td = row.insertCell();
+        for (const cell of cells.slice(j * 2, j * 2 + 2)) {
+          const b = document.createElement('button');
+          b.dataset.addr = v + ':' + cell.k;
+          b.className = cell.correct === null ? 'neutral' : cell.correct ? 'right' : 'wrong';
+          b.textContent = (cell.correct === null ? '· ' : cell.correct ? '✓ ' : '× ') + cell.p;
+          b.title =
+            fmt(v) +
+            ' · ' +
+            labels[j + 1] +
+            ' · ' +
+            (cell.k % 2 ? T('换序', 'Reordered') : T('原顺序', 'Original')) +
+            ' · ' +
+            cell.p;
+          b.setAttribute('aria-label', b.title);
+          b.onclick = () => {
+            view = v;
+            scene = j;
+            swap = !!(cell.k % 2);
+            preview = -1;
+            refresh();
+            save();
+            window.scrollTo(0, 0);
+          };
+          td.append(b);
+        }
+      }
+      row.insertCell().textContent = hits + '/6';
+      row.insertCell().textContent = flips + '/4';
+    });
+    id('matrix').replaceChildren(table);
+    id('csv').onclick = () => {
+      const rows = [
+        'condition,position,reordered,pick,original_coordinate,forced_hit,order_changed',
+      ];
+      for (const { cells } of summary)
+        for (const c of cells)
+          rows.push(
+            [
+              ['base', 'rotate90', 'mirror', 'L14H3'][c.v],
+              Math.floor(c.k / 2) + 1,
+              Boolean(c.k % 2),
+              c.p,
+              c.pos,
+              c.correct ?? 'NA',
+              c.changed,
+            ].join(','),
+          );
+      const url = URL.createObjectURL(new Blob([rows.join('\r\n')], { type: 'text/csv' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'gomokulens-32.csv';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 2500);
+    };
+    id('server-note').innerHTML =
+      T('想分析自己的棋局？', 'Explore your own positions. ') +
+      '<a href="https://github.com/haunted-pickle-orbit/GomokuLens/blob/main/experiments/LIVE.md">' +
+      T('启动本地 Qwen 推理 ↗', 'Run Qwen locally ↗') +
+      '</a>';
+  }
+  async function initLive() {
+    if (!local) return;
+    let status;
+    try {
+      const r = await fetch('/api/status', {
+        mode: 'same-origin',
+        redirect: 'error',
+        cache: 'no-store',
+      });
+      if (!r.ok) return;
+      status = await r.json();
+      if (!status.ready) return;
+    } catch {
+      return;
+    }
+    id('live').hidden = false;
+    id('moves-label').textContent = T(
+      '本地推理 · 黑先，轮到白棋',
+      'Local inference · White to play',
+    );
+    id('options-label').textContent = T('三个候选点（留空自动选）', '3 options (blank for auto)');
+    const btn = id('run'),
+      note = id('probe-status');
+    btn.textContent = T('运行本地模型', 'Run local model');
+    id('moves').value = params.get('moves') || d.moves.join(' ');
+    const errors = {
+      turn: T(
+        '请输入 1 至 221 个落子，最后一手为黑棋。',
+        'Enter an odd number of moves from 1 to 221.',
+      ),
+      coordinates: T('坐标范围为 A1–O15。', 'Use coordinates A1–O15.'),
+      candidates: T('请输入三个候选点，或留空。', 'Enter three candidates or leave blank.'),
+      finished: T('棋局已结束。', 'Game already over.'),
+      duplicate: T('已有棋子和候选点不能重复。', 'Moves and choices must be distinct.'),
+    };
+    id('probe').onsubmit = async (e) => {
+      e.preventDefault();
+      if (btn.disabled) return;
+      btn.disabled = true;
+      try {
+        const moves = GomokuLab.parse(id('moves').value);
+        let opts = GomokuLab.parse(id('options').value);
+        const automatic = !opts.length;
+        GomokuLab.boardFor(moves, opts);
+        if (automatic) opts = GomokuLab.shortlist(moves);
+        const pair = [];
+        for (const choices of [opts, [opts[2], opts[0], opts[1]]]) {
+          note.textContent = T('计算中 ', 'Running ') + (pair.length + 1) + '/2…';
+          const res = await fetch('/api/probe', {
+            mode: 'same-origin',
+            redirect: 'error',
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ moves, opts: choices }),
+            signal: AbortSignal.timeout(90000),
+          });
+          if (!res.ok) throw Error('probe');
+          const sample = await res.json();
+          if (
+            JSON.stringify(sample.moves) !== JSON.stringify(moves) ||
+            JSON.stringify(sample.opts) !== JSON.stringify(choices) ||
+            !sample.probs?.every(Number.isFinite)
+          )
+            throw Error('probe');
+          pair.push(sample);
+        }
+        liveRows = pair;
+        if (!el('view').querySelector('[value="live"]'))
+          el('view').add(new Option(T('实时推理', 'Local run'), 'live'));
+        view = 5;
+        preview = -1;
+        swap = false;
+        refresh();
+        save();
+        note.textContent =
+          (automatic
+            ? T('攻防启发式筛选', 'Heuristic shortlist')
+            : T('手动指定', 'Manual choices')) +
+          ' · ' +
+          opts.join(' / ') +
+          ' · ' +
+          T('已计算两种顺序', 'Both orders evaluated');
+      } catch (err) {
+        note.textContent =
+          errors[err.message] ||
+          T('推理失败，请检查本机服务。', 'Check the local server and try again.');
+      } finally {
+        btn.disabled = false;
+      }
+    };
+    if (params.has('moves'))
+      note.textContent = T('已载入棋谱。点击运行可分析此局。', 'Moves loaded. Run to analyze.');
+  }
+
   function board() {
     const box = q('.figure'),
       w = box.clientWidth || 330,
-      unit = w / 12,
-      xy = (k) => [((k % 15) - 1) * unit, (Math.floor(k / 15) - 1) * unit];
+      sizeOfGrid = view === 5 ? 15 : 11,
+      offset = view === 5 ? 1 : -1,
+      unit = w / (sizeOfGrid + 1),
+      xy = (k) => [((k % 15) + offset) * unit, (Math.floor(k / 15) + offset) * unit];
     const warm = '#f4d6a6',
       wire = 'color-mix(in srgb,var(--fg) 40%,var(--bg))';
     let s = '<rect width="' + w + '" height="' + w + '" rx="10" fill="' + warm + '"/>';
-    for (let i = 1; i <= 11; i++) {
+    for (let i = 1; i <= sizeOfGrid; i++) {
       const t = i * unit;
       s +=
         '<path d="M' +
@@ -118,18 +452,19 @@
         ' ' +
         t +
         'H' +
-        11 * unit +
+        sizeOfGrid * unit +
         ' M' +
         t +
         ' ' +
         unit +
         'V' +
-        11 * unit +
+        sizeOfGrid * unit +
         '" stroke="' +
         wire +
         '" stroke-width=".8"/>';
       s +=
-        txt(t, unit * 0.55, letters[i + 1], muted, 11) + txt(unit * 0.45, t + 4, i + 2, muted, 11);
+        txt(t, unit * 0.55, letters[i - offset], muted, 11) +
+        txt(unit * 0.45, t + 4, i + 1 - offset, muted, 11);
     }
     for (const id of ['D4', 'L4', 'H8', 'D12', 'L12']) {
       const [x, y] = xy(key(id));
@@ -138,7 +473,7 @@
     const stone = (id, white, trial) => {
       const [x, y] = xy(key(id)),
         r = unit * 0.404;
-      if (x < unit || x > unit * 11.01 || y < unit || y > 11.01 * unit) return '';
+      if (x < unit || x > unit * (sizeOfGrid + 0.01) || y < unit || y > 11.01 * unit) return '';
       return (
         '<circle cx="' +
         x +
@@ -168,7 +503,7 @@
       const [x, y] = xy(key(id)),
         r = unit * 0.37;
       if (j === preview) return;
-      if (preview >= 0 && id === R[preview].reply) return;
+      if (preview >= 0 && reply && id === R[preview].reply) return;
       s +=
         '<circle cx="' +
         x +
@@ -220,8 +555,8 @@
     if (preview >= 0) {
       const a = R[preview];
       s += stone(a.s, true, true);
-      if (a.reply) s += stone(a.reply, false, true);
-      if (a.line) {
+      if (a.reply && reply) s += stone(a.reply, false, true);
+      if (a.line && (!a.reply || reply)) {
         const p = xy(a.line[0]),
           t = xy(a.line[4]);
         s +=
@@ -316,6 +651,9 @@
   }
 
   function showMove(i) {
+    pause();
+    step = 0;
+    reply = true;
     preview = i;
     paintTrial();
     save();
@@ -349,16 +687,22 @@
   function model() {
     el('ai').textContent = ai;
     el('alg').textContent = alg;
-    el('n').textContent = T(
-      '15 路局部 · 白走第 ' + (d.moves.length + 1) + ' 手',
-      '15×15 crop · Move ' + (d.moves.length + 1),
-    );
+    el('n').textContent =
+      view === 5
+        ? T(
+            '全盘 · 白走第 ' + (d.moves.length + 1) + ' 手',
+            'Full board · Move ' + (d.moves.length + 1),
+          )
+        : T(
+            '15 路局部 · 白走第 ' + (d.moves.length + 1) + ' 手',
+            '15×15 crop · Move ' + (d.moves.length + 1),
+          );
     el('hist').textContent = T('黑先　', 'Black first · ') + d.moves.join(' → ');
     el('num').textContent = d.tokens.length + T(' 个 Token', ' tokens');
     el('modelname').textContent =
-      view === 4
+      view >= 4
         ? (d.modelType === 'causal' ? 'Qwen3 · LM head' : 'Qwen3 · embedding') +
-          T(' · 导入数据', ' · Imported')
+          (view === 5 ? T(' · 实时计算', ' · Live') : T(' · 导入数据', ' · Imported'))
         : 'Qwen3-Embedding-0.6B · ' + T('实测回放', 'Replay');
     q('.tok').innerHTML =
       '…' +
@@ -445,6 +789,10 @@
         'Each strip shows its first 24 dimensions, scaled per row. Purple is positive, orange negative. Attention alone does not establish causation.',
       );
   }
+  const tokenFocus = document.createElement('div');
+  tokenFocus.id = 'token-focus';
+  tokenFocus.setAttribute('aria-live', 'polite');
+  q('.heat').after(tokenFocus);
   function attention() {
     q('.vlist')
       .querySelectorAll('span')
@@ -454,7 +802,11 @@
     q('.heat').innerHTML = v
       .map(
         (x, i) =>
-          '<span title="#' +
+          '<button type="button" data-token="' +
+          i +
+          '" aria-pressed="' +
+          (i === tokenIndex) +
+          '" title="#' +
           i +
           ' · ID ' +
           d.ids[i] +
@@ -466,15 +818,26 @@
           (max === x ? 'box-shadow:inset 0 0 0 2px var(--ai);font-weight:600' : '') +
           '">' +
           safe(d.tokens[i]).replaceAll(' ', '·') +
-          '</span>',
+          '</button>',
       )
       .join('');
+    tokenInfo();
+    q('.heat').onclick = (e) => {
+      const target = e.target.closest('[data-token]');
+      if (!target) return;
+      const index = Number(target.dataset.token);
+      tokenIndex = tokenIndex === index ? -1 : index;
+      q('.heat')
+        .querySelectorAll('button')
+        .forEach((el, k) => el.setAttribute('aria-pressed', k === tokenIndex));
+      tokenInfo();
+    };
     const top = v
       .map((x, i) => ({ x, i }))
       .sort((a, b) => b.x - a.x)
       .slice(0, 3);
     el('top').textContent =
-      T('最高权重　', 'Top 3 · ') +
+      T('点选词元可比较各层 · 权重前三　', 'Select a token to compare layers · Top 3 ') +
       top.map(({ x, i }) => '「' + d.tokens[i] + '」' + pct(x)).join('　');
     el('layer')
       .querySelectorAll('button')
@@ -503,7 +866,13 @@
         'All three tie. Column, then row order selects ' + alg + '.',
       ),
     ][scene];
-    el('meaning').textContent = msg;
+    el('meaning').textContent =
+      view === 5
+        ? T(
+            '仅搜索所选三个候选点；未结束的局面用五格窗口评分。',
+            'Search compares the three listed options using five-cell window scores.',
+          )
+        : msg;
     const base = views[0][2 * scene + Number(swap)];
     const mapped = base.opts[pick];
     const deltas = d.probs.map(
@@ -530,25 +899,32 @@
             ' → ' +
             mapped
           : '';
-    const original = views[view][2 * scene],
-      alt = views[view][2 * scene + 1];
-    el('verdict').textContent = a
-      ? T('① 白 ', '① White ') +
-        a.s +
-        (a.reply
-          ? T('　② 黑 ', '　② Black ') +
-            a.reply +
-            '　' +
-            (a.v === -WIN
-              ? T('黑棋连五，白负。', 'Black wins.')
-              : T('未分胜负，白方评分 ', 'White score ') + score(a.v))
-          : T('　白棋直接获胜。', '　White wins.'))
-      : T('选项换序前后，模型首选 ', 'Before → after reordering · Model ') +
-        result(original) +
-        ' → ' +
-        result(alt) +
-        T('，搜索均选 ', ' · Search stays at ') +
-        alg;
+    const original = view === 5 ? liveRows[0] : views[view][2 * scene],
+      alt = view === 5 ? liveRows[1] : views[view][2 * scene + 1];
+    syncStatus();
+    el('verdict').textContent =
+      a && a.reply && !reply
+        ? T(
+            '白棋先走 ' + a.s + '，当前评分 ' + score(a.now) + '。',
+            'White plays ' + a.s + '. Score ' + score(a.now) + '.',
+          )
+        : a
+          ? T('① 白 ', '① White ') +
+            a.s +
+            (a.reply
+              ? T('　② 黑 ', '　② Black ') +
+                a.reply +
+                '　' +
+                (a.v === -WIN
+                  ? T('黑棋连五，白负。', 'Black wins.')
+                  : T('未分胜负，白方评分 ', 'White score ') + score(a.v))
+              : T('　白棋直接获胜。', '　White wins.'))
+          : T('选项换序前后，模型首选 ', 'Before → after reordering · Model ') +
+            result(original) +
+            ' → ' +
+            result(alt) +
+            T('，搜索均选 ', ' · Search stays at ') +
+            alg;
     q('.calcs').innerHTML =
       (en ? ['White', 'Score', 'Reply', 'Result'] : ['白棋', '落子后', '黑棋应手', '最终评分'])
         .map((t) => '<span class="small">' + t + '</span>')
@@ -568,14 +944,20 @@
       ).join('');
   }
   function refresh() {
-    d = views[view][scene * 2 + Number(swap)];
+    tokenIndex = -1;
+    pause();
+    step = 0;
+    reply = true;
+    d = view === 5 ? liveRows[Number(swap)] : views[view][scene * 2 + Number(swap)];
     R = search(d);
     pick = d.probs.indexOf(Math.max(...d.probs));
     ai = d.opts[pick];
     alg = bestOf(R).s;
     el('scenario').selectedIndex = scene;
     el('swap').checked = swap;
-    el('view').selectedIndex = view;
+    if (view === 5) el('view').value = 'live';
+    else el('view').selectedIndex = view;
+    el('scenario').disabled = view === 5;
     controls();
     model();
     attention();
@@ -584,10 +966,16 @@
   function save() {
     const url = new URL(location.href);
     url.searchParams.set('p', scene + 1);
-    url.searchParams.set('view', view === 4 ? 0 : view);
+    url.searchParams.delete('moves');
+    url.searchParams.set('view', view >= 4 ? 0 : view);
     url.searchParams.set('swap', Number(swap));
     url.searchParams.set('move', preview);
     url.searchParams.set('layer', layer);
+    url.searchParams.set('half', Number(!reply && preview >= 0));
+    shareUrl =
+      location.protocol === 'file:'
+        ? 'https://haunted-pickle-orbit.github.io/GomokuLens/' + url.search
+        : url.href;
     if (location.protocol !== 'file:') history.replaceState(null, '', url);
     url.searchParams.set('lang', en ? 'zh' : 'en');
     document.getElementById('lang').href = url.href;
@@ -616,10 +1004,15 @@
     save();
   };
   el('view').onchange = (e) => {
-    view = e.target.selectedIndex;
+    view = e.target.value === 'live' ? 5 : e.target.selectedIndex;
     preview = -1;
     refresh();
     save();
+  };
+  q('.trace').onclick = (e) => {
+    const r = q('.trace').getBoundingClientRect();
+    if (e.clientY - r.y > 66)
+      showMove(Math.max(0, Math.min(2, Math.floor((3 * (e.clientX - r.x)) / r.width))));
   };
   q('.figure').onclick = (e) => {
     if (e.target.hasAttribute('data-choice')) showMove(Number(e.target.dataset.choice));
@@ -672,7 +1065,8 @@
       const data = JSON.parse(await file.text());
       if (!validate(data)) throw Error();
       views[4] = data;
-      el('view').options[4] = new Option(T('本地实验', 'Imported'));
+      if (!el('view').querySelector('[value="imported"]'))
+        el('view').add(new Option(T('本地实验', 'Imported'), 'imported'), 4);
       view = 4;
       preview = -1;
       refresh();
@@ -682,8 +1076,18 @@
       el('msg').textContent = T('无法载入，请检查数据格式。', 'Invalid or incompatible dataset.');
     }
   };
+  report();
   refresh();
+  if (params.get('half') === '1' && preview >= 0 && R[preview].reply) {
+    reply = false;
+    step = Math.max(
+      0,
+      trialPath().findIndex((f) => f.i === preview),
+    );
+    paintTrial();
+  }
   save();
+  initLive();
   let size;
   new ResizeObserver(() => {
     const next = root.clientWidth;
