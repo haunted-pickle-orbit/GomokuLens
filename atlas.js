@@ -54,6 +54,76 @@
     token: ['#eaf6f2', '#bfebe0', '#70c6b3', '#189885', '#075a50'],
     flips: ['#fcf4e8', '#f7dcc1', '#f6aa68', '#d65f29', '#8e300e'],
   };
+  let paired = params.get('pair') === '1';
+  if (paired) k = 16 * (bounded('layer', 1, 28, 2) - 1) + bounded('head', 1, 16, 6) - 1;
+  let peer = 16 * (bounded('layer2', 1, 28, 6) - 1) + bounded('head2', 1, 16, 3) - 1;
+  if (peer === k) peer = k === 21 ? 82 : 21;
+  let trial = ['base', 'first', 'second', 'both'].includes(params.get('trial'))
+    ? params.get('trial')
+    : 'both';
+  function updatePair(next) {
+    if (next.index !== undefined) index = next.index;
+    k = next.a ?? k;
+    peer = next.b ?? peer;
+    trial = next.trial ?? trial;
+    token = next.token ?? token;
+    if (next.a !== undefined) reply = false;
+    paired = true;
+    render();
+  }
+  function openSingle(n) {
+    previousPair = { index, a: k, b: peer, trial };
+    k = n;
+    paired = false;
+    pinned = true;
+    mode = 'token';
+    after = true;
+    render();
+    document.querySelector('main').scrollIntoView({ block: 'start' });
+  }
+  const pairView = GomokuPairsView({
+    id,
+    T,
+    put,
+    tag,
+    pct,
+    names,
+    colors,
+    samples,
+    runs,
+    summary,
+    scene,
+    order,
+    results,
+    link,
+    clean,
+    update: updatePair,
+    openSingle,
+    download,
+  });
+  if (paired)
+    token = bounded('token', 0, samples[index].ids.length - 1, pairView.maxGap(index, k, peer));
+  let previousPair;
+  id('pairTab').onclick = () => {
+    if (paired) return;
+    if (
+      previousPair &&
+      index === previousPair.index &&
+      (previousPair.a === k || previousPair.b === k)
+    )
+      updatePair({ ...previousPair, token });
+    else if (index === 2 && k === 1) pairView.preset('win');
+    else id('pinHead').click();
+  };
+  id('singleTab').onclick = () => {
+    if (paired) openSingle(k);
+  };
+  id('pinHead').onclick = () => {
+    const partner =
+      k === 434 ? 106 : k === 106 ? 434 : k === 210 ? 211 : k === 211 ? 210 : k === 21 ? 82 : 21;
+    updatePair({ a: k, b: partner, trial: 'both' });
+    document.querySelector('main').scrollIntoView({ block: 'start' });
+  };
   function link(page, fields = {}, hash = '') {
     const url = new URL('./' + page + '.html', location.href);
     if (en) url.searchParams.set('lang', 'en');
@@ -69,8 +139,9 @@
       layer,
       head,
       mode,
-      ...(pinned ? { token } : {}),
-      phase: after ? 'after' : 'before',
+      ...(paired
+        ? { pair: 1, layer2: summary[peer].layer, head2: summary[peer].head, trial, token }
+        : { ...(pinned ? { token } : {}), phase: after ? 'after' : 'before' }),
       reply: Number(reply),
     });
     if (location.protocol !== 'file:') history.replaceState(null, '', url);
@@ -87,10 +158,11 @@
       ? { layer: layerIndex, head, kj: token }
       : { layer: 1, head: 3, kj: token };
     id('qkv').href = id('qkvNav').href = link('index', { ...input, ...query }, 'qkv');
+    if (paired && !id('twoQKV').hidden) id('qkvNav').href = id('twoQKV').href;
     id('sweep').href = id('sweepNav').href = link('sweep', {
       ...input,
       head: directSweep ? head : 4,
-      keep: directSweep && after ? 0 : 100,
+      keep: directSweep && (paired ? trial === 'first' : after) ? 0 : 100,
     });
     return url;
   }
@@ -238,25 +310,13 @@
     inspect(k);
   }
 
-  function drawDecision() {
-    const r = runs[index][k],
-      sample = samples[index],
-      rows = results[index];
-    const pick = after ? r.pick : r.base,
+  function replay(pick) {
+    const sample = samples[index],
+      rows = results[index],
       entry = rows[pick],
       opt = bestOf(rows);
     const tie = rows.every((row) => row.v === opt.v);
-    put('selected', tag(k) + T('　关闭前后', '　Ablation'));
-    put('distance', T('概率变化 ', 'Shift ') + pct(r.tv));
     draw({ mount: id('board'), sample, rows, pick, withReply: reply, T });
-    id('before').setAttribute('aria-pressed', !after);
-    id('after').setAttribute('aria-pressed', after);
-    put(
-      'verdict',
-      r.changed
-        ? sample.opts[r.base] + ' → ' + sample.opts[r.pick]
-        : T('均选 ', 'Both pick ') + sample.opts[r.pick],
-    );
     const wins = entry.now === WIN;
     const effect = wins
       ? T('白棋立即连五。', 'White wins in one.')
@@ -286,6 +346,22 @@
     );
     id('handoff').href = link('play', { moves: [...sample.moves, entry.s].join(',') });
     put('handoff', wins ? T('复盘 ↗', 'Replay ↗') : T('执黑 ↗', 'Play ↗'));
+  }
+  function drawDecision() {
+    const r = runs[index][k],
+      sample = samples[index];
+    const pick = after ? r.pick : r.base;
+    put('selected', tag(k) + T('　关闭前后', '　Ablation'));
+    put('distance', T('概率变化 ', 'Shift ') + pct(r.tv));
+    replay(pick);
+    id('before').setAttribute('aria-pressed', !after);
+    id('after').setAttribute('aria-pressed', after);
+    put(
+      'verdict',
+      r.changed
+        ? sample.opts[r.base] + ' → ' + sample.opts[r.pick]
+        : T('均选 ', 'Both pick ') + sample.opts[r.pick],
+    );
     put('compare', T('对照原局 ↗', 'Original board ↗'));
     put('sweep', T('逐档干预 ↗', 'Scale head ↗'));
     put('qkv', T('看 QKV ↗', 'Inspect QKV ↗'));
@@ -392,6 +468,19 @@
     }
   }
   function render() {
+    document.body.classList.toggle('paired', paired);
+    id('singleTab').setAttribute('aria-pressed', !paired);
+    id('pairTab').setAttribute('aria-pressed', paired);
+    document.title =
+      'GomokuLens · ' + (paired ? T('双头对照', 'Joint ablations') : T('注意力图谱', 'Head atlas'));
+    if (paired) {
+      id('case').selectedIndex = Math.floor(index / 2);
+      id('swap').checked = !!(index % 2);
+      if (trial === 'both' && !pairView.recorded(index, k, peer)) trial = 'first';
+      replay(pairView.render({ index, a: k, b: peer, trial, token }));
+      sync();
+      return;
+    }
     drawGrid();
     drawSelection();
     drawDecision();
@@ -411,6 +500,11 @@
     render();
   }
   function changeInput(i) {
+    if (paired) {
+      const sameSpot = samples[i].ids[token] === samples[index].ids[token];
+      updatePair({ index: i, token: sameSpot ? token : pairView.maxGap(i, k, peer) });
+      return;
+    }
     index = i;
     // A different tokenization may give the same index an unrelated meaning.
     pinned = mode === 'token';
@@ -466,8 +560,7 @@
   };
   id('reply').onclick = () => {
     reply = !reply;
-    drawDecision();
-    sync();
+    render();
   };
   id('share').onclick = async () => {
     const url = sync();
@@ -533,16 +626,19 @@
         ]);
       }
     });
+    download(csv, 'gomokulens-3584.csv');
+  };
+  function download(csv, filename) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(
       new Blob([csv.map((row) => row.join(',')).join('\r\n') + '\r\n'], {
         type: 'text/csv;charset=utf-8',
       }),
     );
-    a.download = 'gomokulens-3584.csv';
+    a.download = filename;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1500);
-  };
+  }
   initGrid();
   render();
 })();

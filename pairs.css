@@ -1,0 +1,560 @@
+/* Both experiments reuse the atlas controls, readout and board. */
+body.paired .single-only,
+body:not(.paired) .pairs-only {
+  display: none !important;
+}
+.viewbar {
+  margin: 0 0 14px;
+  justify-content: flex-start;
+  gap: 10px 22px;
+}
+.viewbar .examples {
+  margin: 0;
+}
+#views {
+  background: #e5eae6;
+  flex-wrap: nowrap;
+}
+#views button {
+  font-weight: 600;
+  min-height: 30px;
+  padding-inline: 16px;
+}
+#views button[aria-pressed='true'] {
+  background: #154840;
+}
+#pinHead,
+#gap,
+#toFirst,
+#toSecond,
+#nextPair {
+  background: transparent;
+  color: var(--mint);
+  border: 0;
+  padding: 0;
+  min-height: 25px;
+  font-weight: 600;
+}
+#pinHead:hover,
+#gap:hover,
+#toFirst:hover,
+#toSecond:hover,
+#nextPair:hover {
+  text-decoration: underline;
+}
+#pinHead {
+  color: var(--purple);
+}
+#pairExamples {
+  gap: 7px;
+}
+#pairControls {
+  gap: 10px;
+}
+#pairControls label {
+  gap: 6px;
+}
+.first-dot,
+.second-dot {
+  font-size: 17px;
+  font-weight: bold;
+  color: var(--mint);
+}
+.second-dot,
+#toSecond {
+  color: var(--purple);
+}
+#pairControls select {
+  font: 600 14px var(--mono);
+  color: var(--ink);
+  width: 111px;
+}
+.trial-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.52fr) repeat(3, minmax(0, 1fr)) minmax(0, 0.6fr);
+  gap: 13px;
+  align-items: center;
+  text-align: right;
+  width: 100%;
+  padding: 0 11px;
+}
+.trial-layout > span:first-child {
+  text-align: left;
+}
+.trial-layout > span:last-child {
+  text-align: center;
+}
+#trialCols {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  margin: 17px 0 6px;
+}
+#trials {
+  display: grid;
+  gap: 5px;
+}
+#trials button {
+  min-height: 51px;
+  border: 1px solid #e1e6e2;
+  color: #3a4843;
+  background: white;
+  font-size: 13px;
+}
+#trials button[data-trial='first'] > :first-child {
+  color: var(--mint);
+  font-weight: 600;
+}
+#trials button[data-trial='second'] > :first-child {
+  color: var(--purple);
+  font-weight: 600;
+}
+#trials button:hover:not(:disabled) {
+  border-color: #57978b;
+}
+#trials button[aria-pressed='true'] {
+  border-color: #137e71;
+  background: #eff9f5;
+  box-shadow: inset 3px 0 #117568;
+}
+#trials button:disabled {
+  background: #f4f5f3;
+  color: #787f7c;
+}
+.chance,
+.choice {
+  font: 14px var(--mono);
+}
+.choice {
+  font-size: 17px;
+  font-weight: bold;
+}
+.strongest {
+  font-weight: 700;
+  color: var(--bar);
+}
+.chance:after,
+.aBand:after {
+  content: '';
+  display: block;
+  background: linear-gradient(90deg, var(--bar) var(--amount), #e7eae8 var(--amount));
+  height: 5px;
+  border-radius: 2px;
+  margin-top: 6px;
+}
+#pairExplanation {
+  font-size: 14px;
+  font-weight: 600;
+  color: #223e39;
+  border-left: 3px solid var(--tone);
+  background: color-mix(in srgb, var(--tone) 8%, white);
+  padding: 10px 12px;
+  border-radius: 3px 8px 8px 3px;
+  margin-top: 12px;
+}
+#pairLab .tokenTitle,
+#pairMap {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  margin-top: 18px;
+}
+#attentionBars > div {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) 72px;
+  align-items: center;
+  gap: 10px;
+  font: 14px/1.9 var(--mono);
+  --bar: var(--mint);
+}
+#attentionBars > div + div {
+  --bar: var(--purple);
+}
+#attentionBars span:first-child {
+  color: var(--bar);
+  font-weight: 600;
+}
+#attentionBars span:last-child {
+  text-align: right;
+}
+.aBand:after {
+  --amount: var(--w);
+  height: 8px;
+  margin: 0;
+}
+.pair-label {
+  margin: 9px 0 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.pair-label b {
+  color: var(--ink);
+}
+#pairTokens {
+  display: flex;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+#pairTokens button {
+  font: 13px/1.4 var(--mono);
+  padding: 2px 5px;
+  color: #10332e;
+  min-width: 20px;
+  min-height: 24px;
+  border: 0;
+  border-radius: 4px;
+}
+#pairTokens button:hover,
+#pairTokens button[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 2px #142d29;
+}
+#trialLabel {
+  font-size: 14px;
+  color: var(--mint);
+  font-weight: 600;
+}
+#jointGrid {
+  display: grid;
+  grid-template-columns: 61px repeat(12, minmax(0, 1fr));
+  gap: 3px;
+  align-items: center;
+  justify-content: center;
+  margin: 10px 0;
+  font: 12px/1.1 var(--mono);
+  color: var(--muted);
+  text-align: center;
+}
+#jointGrid span {
+  white-space: pre-line;
+}
+#jointGrid button {
+  min-height: 26px;
+  padding: 0;
+  font: 600 13px var(--mono);
+  background: var(--tint);
+  color: var(--tone);
+  border: 0;
+  border-radius: 4px;
+}
+#jointGrid button.mirror {
+  outline: 1px dashed #142d29;
+  outline-offset: -1px;
+}
+#jointGrid button:hover,
+#jointGrid button[aria-pressed='true'] {
+  outline: 2px solid #142d29;
+  outline-offset: 0;
+  z-index: 1;
+}
+#jointGrid button:focus-visible {
+  outline: 3px solid #bc5124;
+}
+[data-kind='stable'],
+[data-kind='none'] {
+  --tint: #f0f2ef;
+  --tone: #5d6e65;
+}
+[data-kind='joint'] {
+  --tint: #146e61;
+  --tone: #fff;
+}
+[data-kind='restore'] {
+  --tint: #ffe1b9;
+  --tone: #8b420e;
+}
+[data-kind='other'] {
+  --tint: #e2d8fa;
+  --tone: #583595;
+}
+#pairExplanation[data-kind='joint'] {
+  --tone: #087366;
+}
+#kindLegend {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 14px;
+}
+#kindLegend span {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+#kindLegend span:before {
+  content: '';
+  width: 12px;
+  height: 12px;
+  flex: none;
+  background: var(--tint);
+  border-radius: 3px;
+  border: 1px solid #25332414;
+}
+#pairCases {
+  display: grid;
+  gap: 4px;
+  margin-top: 12px;
+}
+#pairCases > * {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  align-items: center;
+  text-align: center;
+  font-size: 13px;
+  padding: 5px 9px;
+}
+#pairCases > div {
+  color: var(--muted);
+}
+#pairCases > button {
+  border-color: transparent;
+  background: #f0f2ef;
+  color: var(--ink);
+}
+#pairCases > button:hover {
+  border-color: var(--mint);
+}
+#pairCases .different {
+  color: var(--purple);
+  font-weight: 700;
+}
+#pairCases button[aria-pressed='true'] {
+  border-color: #138173;
+  background: #e2f2ec;
+}
+#pairCases span:first-child {
+  text-align: left;
+}
+@media (max-width: 1110px) {
+  #pairControls select {
+    width: 97px;
+    padding-inline: 6px;
+  }
+  .trial-layout {
+    padding-inline: 7px;
+    gap: 8px;
+  }
+  #jointGrid {
+    grid-template-columns: 54px repeat(12, minmax(0, 1fr));
+    gap: 2px;
+  }
+  .viewbar {
+    gap: 10px 14px;
+  }
+  .viewbar .examples {
+    gap: 7px;
+  }
+}
+@media (max-width: 960px) and (min-width: 876px), (max-width: 520px) {
+  .trial-layout {
+    gap: 5px;
+    padding-inline: 6px;
+  }
+  #trials button,
+  #trialCols,
+  .chance {
+    font-size: 12px;
+  }
+  .choice {
+    font-size: 14px;
+  }
+  #jointGrid {
+    font-size: 11px;
+    grid-template-columns: 46px repeat(12, minmax(0, 1fr));
+  }
+  #jointGrid button {
+    min-height: 23px;
+    font-size: 12px;
+  }
+  #attentionBars > div {
+    gap: 6px;
+    font-size: 13px;
+    grid-template-columns: 84px minmax(0, 1fr) 60px;
+  }
+  #pairExamples span {
+    display: none;
+  }
+  #pairControls {
+    gap: 6px;
+  }
+  #pairControls label {
+    gap: 4px;
+  }
+  #pairControls select {
+    width: 88px;
+    font-size: 13px;
+  }
+  #pairExamples button {
+    padding: 4px 6px;
+  }
+  #kindLegend {
+    font-size: 11px;
+  }
+  #pairCases > * {
+    font-size: 12px;
+    padding: 5px 1px;
+  }
+  #pairCases > div {
+    font-size: 11px;
+  }
+}
+@media (max-width: 875px) {
+  .paired .lab {
+    display: flex;
+    flex-direction: column;
+  }
+  .paired #pairLab,
+  .paired .details {
+    display: contents;
+  }
+  #pairLab h2 {
+    display: block;
+  }
+  #pairLab h2,
+  .paired #pairLab h3 {
+    font-size: 15px;
+  }
+  #pairLab .row:first-child {
+    gap: 6px;
+  }
+  .paired #pairLab > *,
+  .paired .details > * {
+    margin-inline: 14px;
+  }
+  .paired #pairLab > .row:first-child {
+    margin-top: 16px;
+  }
+  .paired .details > .row:first-child {
+    margin-top: 14px;
+  }
+  .paired #pairLab > .tokenTitle,
+  .paired #pairLab > .tokenTitle ~ * {
+    order: 2;
+  }
+  .paired #pairMap {
+    order: 3;
+    margin-bottom: 16px;
+  }
+  .paired .decision {
+    margin-bottom: 0;
+  }
+  .paired #trialCols {
+    width: auto;
+    margin: 13px 14px 6px;
+  }
+  .paired .extra {
+    padding-top: 10px;
+  }
+  #views {
+    width: 100%;
+    max-width: 370px;
+  }
+  #views button {
+    flex: 1;
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 520px) {
+  #views {
+    max-width: none;
+  }
+  #pairExamples {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 4px;
+    width: 100%;
+    align-items: stretch;
+  }
+  #pairExamples button {
+    padding: 4px 2px;
+    font-size: 11px;
+  }
+  #pairExplanation {
+    font-size: 13px;
+  }
+  .paired .heading h1 {
+    font-size: 20px;
+  }
+  .paired .heading p {
+    line-height: 1.4;
+  }
+  #trials button {
+    min-height: 46px;
+  }
+  .paired #pairLab > *,
+  .paired .details > * {
+    margin-inline: 10px;
+  }
+  .paired #trialCols {
+    margin-inline: 10px;
+  }
+  .paired #pairTokens button {
+    font-size: 12px;
+    padding-inline: 4px;
+  }
+  .paired #jointGrid {
+    grid-template-columns: 44px repeat(12, minmax(0, 1fr));
+  }
+  .paired #pairCases span:first-child {
+    padding-inline-start: 3px;
+  }
+}
+@media (max-width: 399px) {
+  .trial-layout {
+    gap: 3px;
+    padding-inline: 4px;
+    grid-template-columns: 1.48fr repeat(3, 1fr) 0.53fr;
+  }
+  #trials button,
+  #trialCols,
+  .chance {
+    font-size: 11.5px;
+  }
+  .choice {
+    font-size: 13px;
+  }
+  #pairControls select {
+    width: 83px;
+    font-size: 12px;
+    padding-inline: 3px;
+  }
+  .paired #pairLab h2 {
+    display: block;
+    font-size: 14px;
+  }
+  .paired #jointGrid {
+    gap: 1px;
+    font-size: 10px;
+    grid-template-columns: 39px repeat(12, minmax(0, 1fr));
+  }
+  .paired .heading h1 {
+    font-size: 18px;
+  }
+  #nextPair,
+  #toFirst,
+  #toSecond {
+    font-size: 12px;
+  }
+}
+@media (max-width: 359px) {
+  .paired #pairLab h2 {
+    width: 100%;
+  }
+  #pairControls select {
+    width: 96px;
+  }
+  .paired .heading h1 {
+    font-size: 17px;
+  }
+  .trial-layout {
+    gap: 2px;
+  }
+  .chance {
+    font-size: 10.5px;
+  }
+}
+@media (min-width: 876px) {
+  .paired .decision {
+    grid-template-columns: minmax(156px, 43%) minmax(0, 1fr);
+  }
+}

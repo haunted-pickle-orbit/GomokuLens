@@ -22,6 +22,7 @@ STATIC = frozenset((
     "qkv-compare.css", "qkv-compare.js",
     "sweep.html", "sweep.js", "sweep.css", "sweep-data.js", "sweep-math.js",
     "atlas.html", "atlas.css", "atlas.js", "atlas-data.js", "atlas-math.js", "position.js", "nav.css",
+    "pairs.js", "pairs.css", "pairs-math.js", "pairs-data.js",
     *(f"qkv-data/{i:02d}.js" for i in range(32)),
 ))
 MIME = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}

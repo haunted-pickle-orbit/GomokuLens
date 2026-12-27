@@ -99,7 +99,7 @@ class TestServer(unittest.TestCase):
                      "qkv-data/00.js", "qkv-data/31.js", "sweep.html", "sweep.css",
                      "sweep.js", "sweep-data.js", "sweep-math.js",
                      "atlas.html", "atlas.css", "atlas.js", "atlas-data.js", "atlas-math.js",
-                     "position.js", "nav.css"):
+                     "position.js", "nav.css", "pairs.js", "pairs.css", "pairs-math.js", "pairs-data.js"):
             file = live.ROOT / name
             if file.is_file():
                 self.assertEqual(self.send(path="/" + name), (200, file.read_bytes()))

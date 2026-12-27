@@ -15,12 +15,16 @@
     <link rel="stylesheet" href="./lens.css" />
     <link rel="stylesheet" href="./atlas.css" />
     <link rel="stylesheet" href="./nav.css" />
+    <link rel="stylesheet" href="./pairs.css" />
     <script defer src="./samples.js"></script>
     <script defer src="./search.js"></script>
     <script defer src="./position.js"></script>
     <script defer src="./atlas-data.js"></script>
     <script defer src="./atlas-math.js"></script>
-    <script defer src="./atlas.js"></script>
+    <script defer src="./pairs-data.js"></script>
+    <script defer src="./pairs-math.js"></script>
+    <script defer src="./pairs.js"></script>
+    <script defer src="./atlas.js?v=7"></script>
   </head>
   <body>
     <header>
@@ -39,12 +43,20 @@
     </header>
     <main>
       <div class="row heading">
-        <div>
+        <div class="single-only">
           <h1 data-en="Which heads change White’s move?">关掉哪个注意力头会让白棋改选？</h1>
           <p
             data-en="Qwen3-Embedding-0.6B · 28 layers × 16 heads · 3,584 single-head interventions"
           >
             Qwen3-Embedding-0.6B　·　28 层 × 16 个头　·　3,584 次单头干预
+          </p>
+        </div>
+        <div class="pairs-only">
+          <h1 data-en="What changes when both heads are off?">
+            两个注意力头一起关，白棋会改选吗？
+          </h1>
+          <p data-en="Qwen3-Embedding-0.6B · 12 heads · 66 pairs × 8 inputs · 528 joint ablations">
+            Qwen3-Embedding-0.6B　·　12 个头　·　66 种组合 × 8 条输入　·　528 次双头干预
           </p>
         </div>
         <div class="tools">
@@ -62,18 +74,78 @@
           <button id="share" data-en="Copy link">复制链接</button>
         </div>
       </div>
-      <div class="examples">
-        <span data-en="Board 1 · Same token 五, different outcomes"
-          >第一局 · 同看「五」，关掉谁会漏防？</span
-        >
-        <div class="tools" id="examples">
-          <button data-k="434" data-en="L28 H3 · Highest weight">L28 H3 · 权重最高</button>
-          <button data-k="106" data-en="L7 H11 · Largest shift">L7 H11 · 变化最大</button>
-          <button data-k="1" data-en="Board 2 · Win in one">第二局 · 一步取胜</button>
+      <div class="row viewbar">
+        <div class="switch" id="views">
+          <button id="singleTab" data-en="Single head">单头图谱</button
+          ><button id="pairTab" data-en="Compare two heads">双头对照</button>
+        </div>
+        <div class="examples single-only">
+          <span data-en="Board 1 · Same token 五, different outcomes"
+            >第一局 · 同看「五」，关掉谁会漏防？</span
+          >
+          <div class="tools" id="examples">
+            <button data-k="434" data-en="L28 H3 · Highest weight">L28 H3 · 权重最高</button>
+            <button data-k="106" data-en="L7 H11 · Largest shift">L7 H11 · 变化最大</button>
+            <button data-k="1" data-en="Board 2 · Win in one">第二局 · 一步取胜</button>
+          </div>
+        </div>
+        <div class="examples pairs-only" id="pairExamples">
+          <span data-en="Examples">实测示例</span>
+          <button data-example="win" data-en="Win in one">一起关才取胜</button>
+          <button data-example="miss" data-en="Miss the block">一起关才漏防</button>
+          <button data-example="restore" data-en="Return to F8">恢复首选 F8</button>
+          <button data-example="five" data-en="Same token 五">同看「五」</button>
         </div>
       </div>
       <div class="lab">
-        <section class="map">
+        <section class="map pairs-only" id="pairLab">
+          <div class="row">
+            <h2 data-en="Compare four trials">四次推理对照</h2>
+            <div class="tools" id="pairControls">
+              <label
+                ><span class="first-dot">①</span
+                ><select id="firstHead" aria-label="第一个头 / First head"></select
+              ></label>
+              <label
+                ><span class="second-dot">②</span
+                ><select id="secondHead" aria-label="第二个头 / Second head"></select
+              ></label>
+            </div>
+          </div>
+          <p
+            class="tiny"
+            data-en="Select a row to replay it on the board. Each bar uses a 0–100% scale."
+          >
+            点击一行，在棋盘上回放这次推理。每条色带的满格都是 100%。
+          </p>
+          <div class="trial-layout" id="trialCols"></div>
+          <div id="trials" role="group" aria-label="四次推理 / Four forward passes">
+            <button class="trial-layout" data-trial="base"></button>
+            <button class="trial-layout" data-trial="first"></button>
+            <button class="trial-layout" data-trial="second"></button>
+            <button class="trial-layout" data-trial="both"></button>
+          </div>
+          <p id="pairExplanation" role="status"></p>
+          <div class="row tokenTitle">
+            <h3 data-en="Original attention to the same token">原模型对同一词元的注意力</h3>
+            <button id="gap" data-en="Largest gap">定位最大差异</button>
+          </div>
+          <div id="attentionBars"></div>
+          <div class="row pair-label"><b id="pairToken"></b><span id="tokenGap"></span></div>
+          <div id="pairTokens" lang="zh-CN"></div>
+          <p
+            class="tiny"
+            data-en="Choose a token. Green favors ①, purple favors ②. Both bars run from 0 to 100%."
+          >
+            点击词元比较末位置的注意力。绿色表示①权重更高，紫色表示②更高。两条色带的刻度均为 0 到
+            100%。
+          </p>
+          <div class="row extra">
+            <button id="toFirst"></button><button id="toSecond"></button
+            ><a id="twoQKV" data-en="Inspect QKV ↗" hidden>看双头 QKV ↗</a>
+          </div>
+        </section>
+        <section class="map single-only">
           <div class="row">
             <h2 data-en="Head atlas">注意力图谱</h2>
             <div class="switch" id="modes">
@@ -117,7 +189,8 @@
             <div id="board"></div>
             <div class="readout">
               <div id="verdict" role="status"></div>
-              <div class="switch" id="phase">
+              <div id="trialLabel" class="pairs-only"></div>
+              <div class="switch single-only" id="phase">
                 <button id="before" data-en="Original">原始</button>
                 <button id="after" data-en="Head off">关闭后</button>
               </div>
@@ -126,37 +199,58 @@
               <span id="boardKey"></span>
             </div>
           </div>
-          <div id="choices">
-            <div class="table-head line">
-              <b data-en="Move">候选</b><span data-en="Original">原始</span>
-              <span data-en="Head off">关闭后</span><span data-en="Δ (pp)">变化（百分点）</span>
+          <div class="pairs-only" id="pairMap">
+            <div class="row">
+              <h3 data-en="Joint ablations · 66 pairs">同时关闭 · 66 种组合</h3>
+              <button id="nextPair" data-en="Next switch →">下一个改选组合 →</button>
             </div>
-            <div id="bars"></div>
             <p
               class="tiny"
-              data-en="Vertical ticks mark the original. Bars show the readout with this head removed."
+              data-en="Choose a row and a column. Mirrored cells share one run. Letters mark the top move."
             >
-              竖线标出原始概率，色条表示关闭后的三选一概率。
+              行和列分别代表两个头，对称格共用一次实测。字母代表首选落点。
             </p>
+            <div
+              id="jointGrid"
+              role="group"
+              aria-label="选择实测组合 / Choose a measured pair"
+            ></div>
+            <div id="kindLegend"></div>
           </div>
-          <div class="row tokenTitle">
-            <h3 data-en="Where did the final token attend?">关闭前，末词关注了哪里？</h3>
-            <button id="top" data-en="Top token">最高权重词元</button>
-          </div>
-          <div id="tokens" lang="zh-CN"></div>
-          <div id="tokenDetail"></div>
-          <p
-            class="tiny"
-            data-en="Select a token to compare its original attention weight across all heads."
-          >
-            点击词元，比较所有头在干预前对它分配的权重。
-          </p>
-          <div class="row extra">
-            <a id="compare"></a><a id="sweep" hidden></a><a id="qkv" hidden></a>
+          <div class="single-only">
+            <div id="choices">
+              <div class="table-head line">
+                <b data-en="Move">候选</b><span data-en="Original">原始</span>
+                <span data-en="Head off">关闭后</span><span data-en="Δ (pp)">变化（百分点）</span>
+              </div>
+              <div id="bars"></div>
+              <p
+                class="tiny"
+                data-en="Vertical ticks mark the original. Bars show the readout with this head removed."
+              >
+                竖线标出原始概率，色条表示关闭后的三选一概率。
+              </p>
+            </div>
+            <div class="row tokenTitle">
+              <h3 data-en="Where did the final token attend?">关闭前，末词关注了哪里？</h3>
+              <button id="top" data-en="Top token">最高权重词元</button>
+            </div>
+            <div id="tokens" lang="zh-CN"></div>
+            <div id="tokenDetail"></div>
+            <p
+              class="tiny"
+              data-en="Select a token to compare its original attention weight across all heads."
+            >
+              点击词元，比较所有头在干预前对它分配的权重。
+            </p>
+            <div class="row extra">
+              <button id="pinHead" data-en="Compare this head">固定此头对比</button
+              ><a id="compare"></a><a id="sweep" hidden></a><a id="qkv" hidden></a>
+            </div>
           </div>
         </section>
       </div>
-      <section class="cross">
+      <section class="cross single-only">
         <div class="row">
           <h2 id="other"></h2>
           <div class="tools">
@@ -167,7 +261,43 @@
         <p id="note"></p>
         <div id="cases"></div>
       </section>
-      <details>
+      <section class="cross pairs-only">
+        <div class="row">
+          <h2 id="pairEight"></h2>
+          <button id="pairsCsv" data-en="Export all 528 trials ↓">导出 528 组数据 CSV ↓</button>
+        </div>
+        <p id="pairStats"></p>
+        <div id="pairCases"></div>
+      </section>
+      <details class="pairs-only">
+        <summary data-en="How the joint trials were measured">双头实验是怎么做的？</summary>
+        <p
+          data-en="L2 H6 means layer 2, head 6. Shift measures the probability moved between options, calculated as half the sum of the three absolute changes from the original."
+        >
+          L2 H6 代表第 2 层的第 6
+          个注意力头。「概率变化」表示相对原模型，有多少概率在候选间重新分配。计算时，把三个候选的概率变化取绝对值，相加后除以
+          2。
+        </p>
+        <p id="pairFormula"></p>
+        <p
+          data-en="Each run uses the same prompt and choices. We zero both heads at every token before their output projections, then run the remaining layers. The joint result is measured directly. The two single-head changes cannot simply be added."
+        >
+          每组固定同一条提示词和候选顺序。在各自的输出投影前，将两个头在所有位置的输出同时置零，再算完后续层。双头结果来自独立推理，不能靠两次单头的概率变化直接相加。
+        </p>
+        <p
+          data-en="Compare single-head effects for any two of the 448 heads. Joint runs cover only 12 selected heads. A dash means no measurement. Percentages describe a three-choice embedding readout, not the chance of winning."
+        >
+          448 个头可任选两个对照单独关闭的效果。共同关闭只测了其中 12
+          个头两两组合的情况，未实测的格子用横线留空。概率来自嵌入模型在三个候选间的归一化分数，不代表五子棋胜率。
+        </p>
+        <p
+          data-en="Four boards, each with two choice orders, give eight inputs. The colors describe which moves ranked first. These outcomes alone do not establish a general mechanism for the two heads."
+        >
+          四个棋局各取两种选项顺序，共 8
+          条输入。颜色只概括这组输入中的首选变化，不能据此断定两个头在其他任务中的分工。
+        </p>
+      </details>
+      <details class="single-only">
         <summary data-en="How to read the measurements">如何理解这三个指标？</summary>
         <p
           data-en="Each row is a layer and each column a head. A dot means that removing this head changed the selected move on this input. Use the arrow keys to move through the grid."
@@ -193,7 +323,7 @@
         </p>
       </details>
       <footer class="row">
-        <span>GomokuLens · v0.6</span
+        <span>GomokuLens · v0.7</span
         ><a
           href="https://github.com/haunted-pickle-orbit/GomokuLens/tree/main/experiments"
           data-en="Reproduce ↗"

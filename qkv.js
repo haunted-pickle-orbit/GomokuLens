@@ -502,11 +502,16 @@ const GomokuQKV = (() => {
         head,
         token: j,
         mode: 'token',
+        ...(paired
+          ? { pair: 1, layer2: state.d.layers[state.layer], head2: head === 3 ? 4 : 3 }
+          : {}),
       };
       if (params.get('lang') === 'en') url.searchParams.set('lang', 'en');
       for (const [key, value] of Object.entries(opts)) url.searchParams.set(key, value);
       atlas.href = url.href;
-      atlas.textContent = T('从末词比较 448 个头 →', 'Compare 448 heads at the final token →');
+      atlas.textContent = paired
+        ? T('对照关闭 H3 和 H4 后的落子 →', 'Compare moves with H3 and H4 off →')
+        : T('从末词比较 448 个头 →', 'Compare 448 heads at the final token →');
     }
     const link = id('sweep');
     link.hidden = view !== 0 && view !== 3;
