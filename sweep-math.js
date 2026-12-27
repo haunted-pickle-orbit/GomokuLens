@@ -52,15 +52,35 @@ const GomokuSweepMath = (() => {
       data.runs.length !== 8
     )
       throw Error('Invalid sweep layout');
-    const run = data.runs[index];
+    return build(data.runs[index], sample, head, data.scale);
+  }
+
+  // A deep link represents one move, with its own prompt and candidate order.
+  // Never index into the eight unrelated preset inputs on this path.
+  function forMove({ sample, sweep }, head) {
+    if (![3, 4].includes(head)) throw RangeError('Unknown sweep head');
+    const scales = Array.from({ length: 21 }, (_, k) => k * 5);
+    const result = build(sweep, sample, head, scales);
+    const full = result.points[20];
+    if (
+      !vector(sample.logits, 3) ||
+      !vector(sample.probs, 3) ||
+      full.logits.some((x, i) => Math.abs(x - sample.logits[i]) > 1e-4 + 1e-5 * Math.abs(x)) ||
+      full.probs.some((x, i) => Math.abs(x - sample.probs[i]) > 1e-5)
+    )
+      throw Error('Full-strength sweep differs from the recorded move');
+    return result;
+  }
+
+  function build(run, sample, head, scales) {
     if (!run || !matches(run, sample)) throw Error('Prompt or candidate order mismatch');
     const record = run['h' + head];
     if (
       !vector(record?.output, 128) ||
       !Array.isArray(record.logits) ||
       !Array.isArray(record.probs) ||
-      record.logits.length !== data.scale.length ||
-      record.probs.length !== data.scale.length
+      record.logits.length !== scales.length ||
+      record.probs.length !== scales.length
     )
       throw Error('Invalid head record');
 
@@ -68,13 +88,13 @@ const GomokuSweepMath = (() => {
     let peak = 0;
     for (let k = 1; k < output.length; k++)
       if (Math.abs(output[k]) > Math.abs(output[peak])) peak = k;
-    const points = data.scale.map((scale, i) => point(scale, record.logits[i], record.probs[i]));
+    const points = scales.map((scale, i) => point(scale, record.logits[i], record.probs[i]));
     // In order of decreasing retention, each index names the lower endpoint of a sampled interval.
     const flips = [];
     for (let t = points.length - 2; t >= 0; t--)
       if (points[t].pick !== points[t + 1].pick) flips.push(t);
     return { points, flips, output, peak };
   }
-  return { series };
+  return { series, forMove };
 })();
 if (typeof module !== 'undefined') module.exports = GomokuSweepMath;

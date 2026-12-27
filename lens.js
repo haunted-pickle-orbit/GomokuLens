@@ -1,4 +1,4 @@
-(() => {
+(async () => {
   'use strict';
   const root = document.getElementById('duel15'),
     q = (s) => root.querySelector(s),
@@ -15,6 +15,7 @@
     干预实验: 'Head experiment',
     注意力图谱: 'Head atlas',
     人机对弈: 'Play',
+    对局复盘: 'Replay',
     '同一盘棋，白棋下在哪？': 'One board. Where should White play?',
     '试下候选点，检查黑棋的反击。换个问法，观察首选是否改变。':
       'Try a move, inspect the reply, then reorder the same choices.',
@@ -60,6 +61,7 @@
     document.getElementById('lang').textContent = '中文';
     document.getElementById('lang').lang = 'zh-CN';
     document.getElementById('play').href = './play.html?lang=en';
+    document.getElementById('replayDemo').href = './play.html?game=1&at=8&tab=qkv&lang=en';
     document.getElementById('to-sweep').href = './sweep.html?lang=en';
     document.getElementById('atlasNav').href = './atlas.html?lang=en';
   }
@@ -714,7 +716,11 @@
     el('modelname').textContent =
       view >= 4
         ? (d.modelType === 'causal' ? 'Qwen3 · LM head' : 'Qwen3 · embedding') +
-          (view === 5 ? T(' · 实时计算', ' · Live') : T(' · 导入数据', ' · Imported'))
+          (view === 5
+            ? GomokuDeep.fromGame
+              ? T(' · 实测复盘', ' · Recorded')
+              : T(' · 实时计算', ' · Live')
+            : T(' · 导入数据', ' · Imported'))
         : 'Qwen3-Embedding-0.6B · ' + T('实测回放', 'Replay');
     q('.tok').innerHTML =
       '…' +
@@ -997,6 +1003,17 @@
   }
   function save() {
     const url = new URL(location.href);
+    if (GomokuDeep.active) {
+      for (const [id, page] of [
+        ['atlasNav', 'atlas'],
+        ['to-sweep', 'sweep'],
+      ]) {
+        const target = GomokuDeep.carry(new URL('./' + page + '.html', location.href));
+        target.searchParams.set('swap', Number(swap));
+        if (en) target.searchParams.set('lang', 'en');
+        document.getElementById(id).href = target.href;
+      }
+    }
     url.searchParams.set('p', scene + 1);
     url.searchParams.delete('moves');
     url.searchParams.set('view', view >= 4 ? 0 : view);
@@ -1109,8 +1126,17 @@
       el('msg').textContent = T('无法载入，请检查数据格式。', 'Invalid or incompatible dataset.');
     }
   };
-  report();
+  if (GomokuDeep.active) {
+    const rows = await GomokuDeep.load('qkv');
+    if (!rows) return;
+    liveRows = rows.map((row) => row.sample);
+    view = 5;
+    swap = params.get('swap') === '1';
+    el('view').add(new Option(T('本手实验', 'Game position'), 'live'));
+  } else report();
   refresh();
+  if (GomokuDeep.active && location.hash === '#qkv')
+    requestAnimationFrame(() => document.getElementById('qkv').scrollIntoView());
   if (params.get('half') === '1' && preview >= 0 && R[preview].reply) {
     reply = false;
     step = Math.max(
@@ -1120,7 +1146,7 @@
     paintTrial();
   }
   save();
-  initLive();
+  if (!GomokuDeep.active) initLive();
   let size;
   new ResizeObserver(() => {
     const next = root.clientWidth;

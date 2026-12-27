@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { readFileSync } = require('node:fs');
 const { join } = require('node:path');
-const { series } = require('../sweep-math.js');
+const { series, forMove } = require('../sweep-math.js');
 const { decode, attention, read } = require('../qkv-math.js');
 const samples = require('../samples.js');
 
@@ -12,6 +12,34 @@ function closeVector(actual, expected, tolerance) {
     assert.ok(Math.abs(x - expected[i]) <= tolerance, x + ' differs from ' + expected[i]),
   );
 }
+
+test('all seven White turns reproduce the recorded QKV vectors and intervention endpoints', () => {
+  const records = [2, 4, 6, 8, 10, 12, 14].flatMap((turn) => {
+    const orders = require('../deep-' + turn + '.js');
+    assert.equal(orders.length, 2);
+    assert.ok(orders.every(({ sample }) => sample.moves.length + 1 === turn));
+    return orders;
+  });
+  for (const record of records) {
+    const { sample, atlas } = record;
+    for (const head of [3, 4]) {
+      const { points, output } = forMove(record, head);
+      assert.equal(points.length, 21);
+      closeVector(points[20].logits, sample.logits, 1e-4);
+      closeVector(points[20].probs, sample.probs, 1e-5);
+      closeVector(points[0].logits, atlas.logits[13 * sample.heads + head - 1], 1e-4);
+      const vectors = decode(sample.qkv, sample, sample.layers.indexOf(14), head);
+      const last = read(vectors, attention(vectors), vectors.n - 1, 0);
+      closeVector(output, last.output, 1e-5);
+    }
+  }
+  const first = records[0];
+  assert.throws(() => forMove({ ...first, sample: records[1].sample }, 3), /mismatch/);
+  assert.throws(() => forMove({ ...first, sample: samples[0][0] }, 3), /mismatch/);
+  assert.throws(() => forMove(first, 2), RangeError);
+  const wrong = { ...first.sample, logits: [1, 2, 3] };
+  assert.throws(() => forMove({ ...first, sample: wrong }, 4), /Full-strength/);
+});
 
 function fixture() {
   const scale = Array.from({ length: 21 }, (_, i) => i * 5);

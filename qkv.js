@@ -143,8 +143,8 @@ const GomokuQKV = (() => {
   function appendParams(url) {
     for (const key of ['head', 'qi', 'kj', 'dim', 'pair', 'metric', 'omit', 'order'])
       url.searchParams.delete(key);
-    if (paired && state.view < 4) comparison.appendParams(url);
-    if ((!selected && !paired) || state.view >= 4) return;
+    if (paired && (state.view < 4 || GomokuDeep.active)) comparison.appendParams(url);
+    if ((!selected && !paired) || (state.view >= 4 && !GomokuDeep.active)) return;
     for (const [key, value] of Object.entries({ head, qi: i, kj: j, dim }))
       if (value >= 0) url.searchParams.set(key, value);
   }
@@ -183,7 +183,7 @@ const GomokuQKV = (() => {
     id('pair').setAttribute('aria-pressed', paired);
     id('single').hidden = paired;
     id('comparison').hidden = !paired;
-    id('links').hidden = state.view >= 4;
+    id('links').hidden = state.view >= 4 && !GomokuDeep.active;
     put('copy', T('复制当前实验链接', 'Copy experiment link'));
     put(
       'heading',
@@ -247,7 +247,11 @@ const GomokuQKV = (() => {
       const kv = 'KV' + vectors.kvHead;
       put(
         'status',
-        (view === 5 ? T('本机实时推理', 'Local inference') : 'Qwen3-Embedding-0.6B') +
+        (view === 5
+          ? GomokuDeep.fromGame
+            ? T('实测复盘', 'Recorded game')
+            : T('本机实时推理', 'Local inference')
+          : 'Qwen3-Embedding-0.6B') +
           '　·　' +
           vectors.width +
           T(' 维', ' dimensions') +
@@ -492,7 +496,7 @@ const GomokuQKV = (() => {
   function linkSweep() {
     const { view, scene, swap } = state;
     const atlas = id('atlas');
-    atlas.hidden = view !== 0;
+    atlas.hidden = view !== 0 && !GomokuDeep.active;
     if (!atlas.hidden) {
       const url = new URL('./atlas.html', location.href);
       const opts = {
@@ -508,13 +512,13 @@ const GomokuQKV = (() => {
       };
       if (params.get('lang') === 'en') url.searchParams.set('lang', 'en');
       for (const [key, value] of Object.entries(opts)) url.searchParams.set(key, value);
-      atlas.href = url.href;
+      atlas.href = GomokuDeep.carry(url).href;
       atlas.textContent = paired
         ? T('对照关闭 H3 和 H4 后的落子 →', 'Compare moves with H3 and H4 off →')
         : T('从末词比较 448 个头 →', 'Compare 448 heads at the final token →');
     }
     const link = id('sweep');
-    link.hidden = view !== 0 && view !== 3;
+    link.hidden = view !== 0 && view !== 3 && !GomokuDeep.active;
     if (link.hidden) return;
     const url = new URL('./sweep.html', location.href);
     const opts = {
@@ -526,7 +530,7 @@ const GomokuQKV = (() => {
     if (state.layer === 1 && i === vectors.n - 1) opts.dim = dim;
     if (params.get('lang') === 'en') url.searchParams.set('lang', 'en');
     for (const [key, value] of Object.entries(opts)) url.searchParams.set(key, value);
-    link.href = url.href;
+    link.href = GomokuDeep.carry(url).href;
     link.textContent = T(
       '缩放 L14 · H' + opts.head + ' 看落子 →',
       'Scale L14 · H' + opts.head + ' and see moves →',

@@ -82,3 +82,24 @@ nav.site {
     column-gap: 3px;
   }
 }
+@media (max-width: 1110px) {
+  .site #goto-matrix {
+    display: none;
+  }
+}
+@media (min-width: 761px) and (max-width: 820px) {
+  nav.site:has(#replayDemo) {
+    gap: 9px;
+  }
+}
+@media (max-width: 760px) {
+  nav.site:has(#replayDemo) .brand {
+    grid-column: 1/4;
+  }
+  nav.site #replayDemo {
+    grid-area: 1/4/2/5;
+    color: #6341ac;
+    font-weight: 600;
+    line-height: 30px;
+  }
+}

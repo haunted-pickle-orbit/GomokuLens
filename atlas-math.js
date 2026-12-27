@@ -2,7 +2,6 @@
 const GomokuAtlasMath = (() => {
   const layers = 28,
     heads = 16,
-    inputs = 8,
     size = layers * heads;
   const shape = (x, n) => Array.isArray(x) && x.length === n;
   const best = (p) => p.indexOf(Math.max(...p));
@@ -12,7 +11,7 @@ const GomokuAtlasMath = (() => {
     if (
       !Number.isInteger(n) ||
       n < 1 ||
-      n > 512 ||
+      n > 1024 ||
       !shape(sample.ids, n) ||
       !shape(run?.ids, n) ||
       !shape(run.opts, 3) ||
@@ -70,13 +69,18 @@ const GomokuAtlasMath = (() => {
   }
 
   function analyze(data, samples) {
+    // A game turn contains one or two measured orders. The reference atlas has eight inputs.
+    const inputs = samples?.length;
     if (
+      ![1, 2, 8].includes(inputs) ||
       data?.layers !== layers ||
       data.heads !== heads ||
       !shape(data.runs, inputs) ||
       !shape(samples, inputs)
     )
-      throw Error('Expected eight prompts with 28 layers and 16 heads');
+      throw Error(
+        'Expected one or two game prompts or eight reference prompts, each with 28 layers and 16 heads',
+      );
     const summary = Array.from({ length: size }, (_, k) => ({
       layer: Math.floor(k / heads) + 1,
       head: (k % heads) + 1,

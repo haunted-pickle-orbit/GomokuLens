@@ -2,30 +2,36 @@
 const GomokuPosition = (() => {
   const names = ['A', 'B', 'C'],
     colors = ['#6848bd', '#007e82', '#bd5117'];
-  // The original positions and their two-ply continuations fit in D4..L12.
-  function draw({ mount, sample, rows, pick, withReply, T }) {
+  // The lesson uses a D4..L12 crop. Actual games may cover the full board.
+  function draw({ mount, sample, rows, pick, withReply, T, full = false }) {
     const { key, bestOf } = GomokuSearch;
     const entry = rows[pick],
       optimal = bestOf(rows);
-    const xy = (k) => [26 + ((k % 15) - 3) * 34, 26 + (Math.floor(k / 15) - 3) * 34];
+    const all = full || (typeof GomokuDeep !== 'undefined' && GomokuDeep.active);
+    const start = all ? 0 : 3,
+      count = 15 - 2 * start,
+      size = 52 + (count - 1) * 34;
+    const xy = (k) => [26 + ((k % 15) - start) * 34, 26 + (Math.floor(k / 15) - start) * 34];
     const circle = (x, y, r, fill) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${fill}"/>`;
     const label = (x, y, v, size = 11, fill = '#704c2e') =>
       `<text x="${x}" y="${y + 4}" font-size="${size}" text-anchor="middle" font-weight="600" fill="${fill}">${v}</text>`;
-    let svg = `<svg viewBox="0 0 324 324" role="img" aria-label="${T('模型落点', 'Model move')} ${entry.s}"><defs>
+    let svg = `<svg viewBox="0 0 ${size} ${size}" role="img" aria-label="${T('模型落点', 'Model move')} ${entry.s}"><defs>
     <linearGradient id="wood" x2=".8" y2="1"><stop stop-color="#f9e3bb"/><stop offset="1" stop-color="#e8bb7c"/></linearGradient>
     <radialGradient id="black" cx=".34" cy=".28" r=".7"><stop stop-color="#4e5052"/><stop offset="1" stop-color="#121518"/></radialGradient>
     <radialGradient id="white" cx=".33" cy=".3" r=".72"><stop stop-color="white"/><stop offset=".8" stop-color="#f8f6f1"/><stop offset="1" stop-color="#dbd9d2"/></radialGradient></defs>
-    <rect width="324" height="324" rx="11" fill="url(#wood)"/>`;
-    for (let l = 0; l < 9; l++) {
+    <rect width="${size}" height="${size}" rx="11" fill="url(#wood)"/>`;
+    for (let l = 0; l < count; l++) {
       const p = 26 + l * 34;
       svg +=
-        `<path d="M26 ${p}H298 M${p} 26 V298" stroke="#926739" stroke-width=".85"/>` +
-        label(p, 10, 'DEFGHIJKL'[l]) +
-        label(12, p, l + 4);
+        `<path d="M26 ${p}H${size - 26} M${p} 26 V${size - 26}" stroke="#926739" stroke-width=".85"/>` +
+        label(p, 10, 'ABCDEFGHIJKLMNO'[l + start]) +
+        label(12, p, l + 1 + start);
     }
-    for (const n of [0, 4, 8])
-      for (const m of [0, 4, 8])
-        if ((n === 4) === (m === 4)) svg += circle(26 + n * 34, 26 + m * 34, 2.6, '#6d4e32');
+    const stars = all ? [3, 7, 11] : [0, 4, 8];
+    for (const n of stars)
+      for (const m of stars)
+        if ((n === stars[1]) === (m === stars[1]))
+          svg += circle(26 + n * 34, 26 + m * 34, 2.6, '#6d4e32');
     function stone(s, white, trial) {
       const [x, y] = xy(key(s));
       svg +=

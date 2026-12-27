@@ -69,6 +69,26 @@ test('two-ply search confirms a missed block, a newly selected win and a restore
   }
 });
 
+test('a turn exposes exactly 66 pairs per measured order and agrees with the live trace', () => {
+  const captures = require('../deep-2.js');
+  const baseline = require('../game-sample.js').probes[0];
+  const [a, b] = baseline.trace.pair;
+  for (const count of [1, 2]) {
+    const rows = captures.slice(0, count);
+    const prompts = rows.map((e) => e.sample);
+    const atlas = { layers: 28, heads: 16, runs: rows.map((e) => e.atlas) };
+    const singles = require('../atlas-math.js').analyze(atlas, prompts).runs;
+    const measured = { heads: data.heads, runs: rows.map((e) => e.pairs) };
+    const { get, all } = analyze(measured, prompts, singles);
+    assert.equal(all.length, 66 * count);
+    assert.equal(get(count, a, b), null);
+    for (let j = 0; j < 3; j++)
+      assert.ok(Math.abs(get(0, b, a).probs[j] - baseline.trace.probs[2][j]) < 1e-6);
+    assert.throws(() => analyze(measured, prompts, runs.slice(0, count)));
+    if (count === 2) assert.throws(() => analyze(measured, prompts.toReversed(), singles));
+  }
+});
+
 test('synthetic extreme scores, tie, restoration, and both endpoint head IDs', () => {
   const fixture = structuredClone(data);
   fixture.heads[0] = 0;

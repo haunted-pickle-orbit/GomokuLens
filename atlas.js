@@ -1,5 +1,5 @@
 // Every grid cell is a separate model run. Attention always refers to the unchanged model.
-(() => {
+(async () => {
   'use strict';
   const id = (name) => document.getElementById(name);
   const put = (name, text) => {
@@ -20,8 +20,89 @@
     const x = Number(params.get(name));
     return params.has(name) && Number.isInteger(x) && x >= min && x <= max ? x : defaultValue;
   };
-  const samples = GomokuSamples[0];
-  const { runs, summary } = GomokuAtlasMath.analyze(GomokuAtlasData, samples);
+  const inGame = params.has('game') || params.has('position');
+  if (inGame) {
+    // A local scan can take time; keep this turn in navigation even while waiting.
+    const swap = bounded('swap', 0, 1, 0);
+    document.querySelector('.brand').href = id('home').href = link('index', { swap });
+    id('qkvNav').href = link('index', { swap }, 'qkv');
+    id('sweepNav').href = link('sweep', { swap });
+    const otherLanguage = new URL(location.href);
+    otherLanguage.searchParams.set('lang', en ? 'zh' : 'en');
+    id('lang').href = otherLanguage.href;
+  }
+  const captures = inGame ? await GomokuDeep.load('atlas') : null;
+  if (inGame && !captures) return;
+  const samples = inGame ? captures.map((entry) => entry.sample) : GomokuSamples[0];
+  const count = samples.length;
+  const single = count === 1;
+  const ply = samples[0].moves.length + 1;
+  const turn = T('第 ' + ply + ' 手', 'Move ' + ply);
+  const atlas = inGame
+    ? { layers: 28, heads: 16, runs: captures.map((entry) => entry.atlas) }
+    : GomokuAtlasData;
+  const pairData = inGame
+    ? { heads: GomokuPairsData.heads, runs: captures.map((entry) => entry.pairs) }
+    : GomokuPairsData;
+  const { runs, summary } = GomokuAtlasMath.analyze(atlas, samples);
+  if (inGame) {
+    document.body.classList.add('game-atlas');
+    id('case').hidden = true;
+    id('case').replaceChildren(new Option(turn, 1));
+    id('swap').parentElement.hidden = single;
+    id('peak').hidden = id('cases').hidden = id('flips').hidden = id('pairCases').hidden = single;
+    document.querySelectorAll('.examples').forEach((el) => {
+      el.hidden = true;
+    });
+    const orders = single ? T('1 种顺序', '1 order') : T('2 种顺序', '2 orders');
+    const model = samples[0].modelType === 'causal' ? 'Qwen3' : 'Qwen3-Embedding';
+    const label = model + ' · ' + turn + ' · ' + orders + ' · ';
+    put(
+      'singleSource',
+      label +
+        T(
+          '28 层 × 16 个头 · ' + 448 * count + ' 次单头干预',
+          '28 layers × 16 heads · ' + 448 * count + ' single-head runs',
+        ),
+    );
+    put(
+      'pairSource',
+      label +
+        T(
+          '12 个头 · 66 种组合 · ' + 66 * count + ' 次双头干预',
+          '12 heads · 66 pairs · ' + 66 * count + ' joint runs',
+        ),
+    );
+    put('csv', T('导出 ' + 448 * count + ' 组数据 CSV ↓', 'Export ' + 448 * count + ' runs ↓'));
+    put('pairsCsv', T('导出 ' + 66 * count + ' 组数据 CSV ↓', 'Export ' + 66 * count + ' runs ↓'));
+    const readout = T(
+      '百分比表示模型在三个候选之间的相对概率，无法用来估计胜率。',
+      'Percentages are normalized over the three candidates. They do not predict win rates.',
+    );
+    put(
+      'pairMethod',
+      T(
+        '448 个头可任选两个对照单独关闭的效果。联合实测覆盖 12 个头的 66 种组合，未测结果显示为横线。',
+        'Compare any two single-head results. A dash marks pairs outside the 66 measured combinations of 12 heads. ',
+      ) + readout,
+    );
+    put(
+      'pairScope',
+      T(
+        '颜色只概括这一手中首选落点的变化，不能据此判定两个头在其他棋局中的分工。',
+        'Colors summarize changes to the top move for this turn. Effects may differ on other boards.',
+      ),
+    );
+    put(
+      'singleScope',
+      (single
+        ? ''
+        : T(
+            '改选次数统计两种选项顺序下，关闭该头后模型改变首选的次数，颜色按 0 到 2 线性映射。',
+            'Switches count changes of pick across the two orders. The linear scale runs from 0 to 2. ',
+          )) + readout,
+    );
+  }
   const { search, bestOf, WIN } = GomokuSearch;
   const { draw, colors, names } = GomokuPosition;
   const results = samples.map((s) => search(s));
@@ -29,12 +110,16 @@
   const tag = (k) => 'L' + summary[k].layer + ' · H' + summary[k].head;
   const move = (i, k) => samples[i].opts[runs[i][k].pick];
   const order = (i) => (i % 2 ? T('换序', 'Swapped') : T('原序', 'Original'));
-  const scene = (i) => id('case').options[Math.floor(i / 2)].textContent;
+  const scene = (i) => (inGame ? turn : id('case').options[Math.floor(i / 2)].textContent);
   const maxIndex = (values) => values.indexOf(Math.max(...values));
   const clean = (s) => s.replaceAll(' ', '·').replaceAll('\n', '↵');
   const tokenName = (j) => '#' + j + '「' + clean(samples[index].tokens[j]) + '」';
-  let index = (bounded('p', 1, 4, 2) - 1) * 2 + bounded('swap', 0, 1, 0);
-  let k = (bounded('layer', 1, 28, 1) - 1) * 16 + bounded('head', 1, 16, 2) - 1;
+  let index =
+    (inGame ? 0 : (bounded('p', 1, 4, 2) - 1) * 2) + bounded('swap', 0, single ? 0 : 1, 0);
+  let k =
+    (bounded('layer', 1, 28, inGame ? 14 : 1) - 1) * 16 +
+    bounded('head', 1, 16, inGame ? 3 : 2) -
+    1;
   let token = bounded(
     'token',
     0,
@@ -42,6 +127,7 @@
     maxIndex(runs[index][k].attention),
   );
   let mode = ['token', 'flips'].includes(params.get('mode')) ? params.get('mode') : 'tv';
+  if (single && mode === 'flips') mode = 'tv';
   let after = params.get('phase') !== 'before',
     reply = params.get('reply') === '1';
   let values, maximum, flipped, gridKey;
@@ -55,8 +141,11 @@
     flips: ['#fcf4e8', '#f7dcc1', '#f6aa68', '#d65f29', '#8e300e'],
   };
   let paired = params.get('pair') === '1';
-  if (paired) k = 16 * (bounded('layer', 1, 28, 2) - 1) + bounded('head', 1, 16, 6) - 1;
-  let peer = 16 * (bounded('layer2', 1, 28, 6) - 1) + bounded('head2', 1, 16, 3) - 1;
+  if (paired && !inGame) k = 16 * (bounded('layer', 1, 28, 2) - 1) + bounded('head', 1, 16, 6) - 1;
+  let peer =
+    16 * (bounded('layer2', 1, 28, inGame ? 14 : 6) - 1) +
+    bounded('head2', 1, 16, inGame ? 4 : 3) -
+    1;
   if (peer === k) peer = k === 21 ? 82 : 21;
   let trial = ['base', 'first', 'second', 'both'].includes(params.get('trial'))
     ? params.get('trial')
@@ -82,6 +171,8 @@
     document.querySelector('main').scrollIntoView({ block: 'start' });
   }
   const pairView = GomokuPairsView({
+    pairData,
+    inGame,
     id,
     T,
     put,
@@ -112,7 +203,7 @@
       (previousPair.a === k || previousPair.b === k)
     )
       updatePair({ ...previousPair, token });
-    else if (index === 2 && k === 1) pairView.preset('win');
+    else if (!inGame && index === 2 && k === 1) pairView.preset('win');
     else id('pinHead').click();
   };
   id('singleTab').onclick = () => {
@@ -128,10 +219,24 @@
     const url = new URL('./' + page + '.html', location.href);
     if (en) url.searchParams.set('lang', 'en');
     for (const [name, value] of Object.entries(fields)) url.searchParams.set(name, value);
+    if (inGame && page !== 'play') {
+      url.searchParams.delete('p');
+      GomokuDeep.carry(url);
+    }
     url.hash = hash;
     return url;
   }
   function sync() {
+    if (inGame) {
+      const box = id(paired ? 'pairTokens' : 'tokens');
+      // Bring a selected key into view inside long game prompts without moving the board.
+      if (box.scrollHeight > box.clientHeight) {
+        const key = box.children[token].getBoundingClientRect();
+        const frame = box.getBoundingClientRect();
+        if (key.top < frame.top || key.bottom > frame.bottom)
+          box.scrollTop += key.top - frame.top - (frame.height - key.height) / 2;
+      }
+    }
     const { layer, head } = summary[k];
     const input = { p: Math.floor(index / 2) + 1, swap: index % 2 };
     const url = link('atlas', {
@@ -149,6 +254,7 @@
     alt.searchParams.set('lang', en ? 'zh' : 'en');
     id('lang').href = alt.href;
     id('home').href = id('compare').href = link('index', input);
+    if (inGame) document.querySelector('.brand').href = id('home').href;
     const layerIndex = [1, 14, 28].indexOf(layer);
     const directQKV = layerIndex !== -1 && [3, 4].includes(head);
     const directSweep = layer === 14 && [3, 4].includes(head);
@@ -208,7 +314,7 @@
     };
   }
   function formatValue(value) {
-    return mode === 'flips' ? value + ' / 8' : pct(value);
+    return mode === 'flips' ? value + ' / ' + count : pct(value);
   }
   function inspect(n) {
     const r = runs[index][n],
@@ -238,7 +344,7 @@
       .filter((r) => r.changed)
       .sort((a, b) => b.tv - a.tv)
       .map((r) => r.k);
-    maximum = mode === 'flips' ? 8 : Math.max(...values);
+    maximum = mode === 'flips' ? count : Math.max(...values);
     const palette = palettes[mode];
     document.body.dataset.mode = mode;
     for (const button of id('modes').children)
@@ -246,7 +352,9 @@
     put(
       'metric',
       mode === 'flips'
-        ? T('8 条输入中首选改变的次数', 'Switches across eight inputs')
+        ? inGame
+          ? T('两种顺序中首选改变的次数', 'Switches across both orders')
+          : T('8 条输入中首选改变的次数', 'Switches across eight inputs')
         : mode === 'tv'
           ? T('当前输入 · 三项概率的总变差距离', 'This input · Total variation distance')
           : T('末词对 ' + tokenName(token) + ' 的权重', 'Attention to ' + tokenName(token)),
@@ -326,7 +434,11 @@
           ? T('错过立即取胜的机会。', 'Misses a win in one.')
           : tie
             ? T('三个候选两步同分。', 'Search ties all three.')
-            : T('挡住黑棋的直接威胁。', 'Blocks the threat.');
+            : rows.some((row) => row.v === -WIN)
+              ? T('挡住黑棋的直接威胁。', 'Blocks the threat.')
+              : entry.v === opt.v
+                ? T('两步搜索中得分最高。', 'Top score in the two-ply search.')
+                : T('两步搜索更看好其他落点。', 'Search favors another move.');
     put(
       'why',
       T('白下 ', 'White ') + entry.s + T('，搜索选 ', ' · Search ') + opt.s + '\n' + effect,
@@ -434,25 +546,46 @@
   }
   function drawOther() {
     const stats = summary[k];
-    put('other', tag(k) + T('　在 8 条输入上的表现', ' across eight inputs'));
+    if (single) {
+      put('other', turn + ' · ' + T('单头实测', 'Single-head runs'));
+      put(
+        'note',
+        T(
+          '导出这一手 448 个头各自关闭后的概率、首选和最高权重词元。',
+          'Export probabilities, picks and top tokens for all 448 heads on this turn.',
+        ),
+      );
+      return;
+    }
+    put(
+      'other',
+      tag(k) +
+        (inGame
+          ? T('　两种顺序对照', ' across both orders')
+          : T('　在 8 条输入上的表现', ' across eight inputs')),
+    );
     put(
       'note',
       T(
-        '关闭这个头后，8 条输入中有 ' +
+        '关闭这个头后，' +
+          count +
+          ' 条输入中有 ' +
           stats.flips +
           ' 条改选，平均概率变化为 ' +
           pct(stats.mean) +
           '。点选一格，保留当前头并切换输入。',
         'Removing this head changes ' +
           stats.flips +
-          ' of 8 picks. Mean shift is ' +
+          ' of ' +
+          count +
+          ' picks. Mean shift is ' +
           pct(stats.mean) +
           '. Select a cell to switch inputs while holding the head fixed.',
       ),
     );
     const body = id('cases');
     body.replaceChildren(textSpan(''), textSpan(order(0)), textSpan(order(1)));
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < count; i++) {
       if (i % 2 === 0) body.append(textSpan(scene(i)));
       const button = document.createElement('button');
       const r = runs[i][k];
@@ -518,8 +651,8 @@
     chooseToken(Math.min(samples[index].ids.length - 1, Math.max(token + d, 0)));
     id('tokens').children[token].focus();
   };
-  id('case').onchange = (e) => changeInput(e.target.selectedIndex * 2 + (index % 2));
-  id('swap').onchange = () => changeInput(index ^ 1);
+  if (!inGame) id('case').onchange = (e) => changeInput(e.target.selectedIndex * 2 + (index % 2));
+  if (!single) id('swap').onchange = () => changeInput(index ^ 1);
   id('layer').onchange = (e) => select(e.target.selectedIndex * 16 + (k % 16));
   id('head').onchange = (e) => select(16 * Math.floor(k / 16) + e.target.selectedIndex);
   for (const button of id('modes').children)
@@ -528,17 +661,18 @@
       if (mode === 'token') pinned = true;
       render();
     };
-  for (const button of id('examples').children)
-    button.onclick = () => {
-      k = Number(button.dataset.k);
-      index = k === 1 ? 2 : 0;
-      pinned = k !== 1;
-      token = pinned ? 0 : maxIndex(runs[index][k].attention);
-      mode = pinned ? 'token' : 'tv';
-      after = true;
-      reply = false;
-      render();
-    };
+  if (!inGame)
+    for (const button of id('examples').children)
+      button.onclick = () => {
+        k = Number(button.dataset.k);
+        index = k === 1 ? 2 : 0;
+        pinned = k !== 1;
+        token = pinned ? 0 : maxIndex(runs[index][k].attention);
+        mode = pinned ? 'token' : 'tv';
+        after = true;
+        reply = false;
+        render();
+      };
   id('top').onclick = () => chooseToken(maxIndex(runs[index][k].attention));
   id('best').onclick = () => select(maxIndex(values));
   id('next').onclick = () => {
@@ -579,7 +713,7 @@
   id('csv').onclick = () => {
     const csv = [
       [
-        'board',
+        inGame ? 'moves' : 'board',
         'reordered',
         'layer',
         'head',
@@ -608,7 +742,7 @@
       for (const r of run) {
         const j = maxIndex(r.attention);
         csv.push([
-          1 + Math.floor(i / 2),
+          inGame ? s.moves.join(' ') : 1 + Math.floor(i / 2),
           i % 2,
           r.layer,
           r.head,
@@ -626,7 +760,7 @@
         ]);
       }
     });
-    download(csv, 'gomokulens-3584.csv');
+    download(csv, 'gomokulens-' + (inGame ? 'move-' + ply + '-' : '') + runs.length * 448 + '.csv');
   };
   function download(csv, filename) {
     const a = document.createElement('a');

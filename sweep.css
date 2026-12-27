@@ -8,6 +8,9 @@ main {
   margin-block: 30px 42px;
   scroll-margin-top: 16px;
 }
+main [hidden] {
+  display: none !important;
+}
 h2 {
   font-size: 17px;
   margin: 0;

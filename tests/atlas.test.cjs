@@ -129,6 +129,60 @@ test('all 3,584 ablations agree with logits, sample-wise TV and summary reductio
   });
 });
 
+test('one or two orders at one game turn never use unrelated reference inputs', () => {
+  const captures = require('../deep-2.js');
+  const baseline = require('../game-sample.js').probes[0];
+  assert.equal(captures[0].atlas.attention, baseline.trace.attention);
+  for (const count of [1, 2]) {
+    const entries = captures.slice(0, count);
+    const data = { layers: 28, heads: 16, runs: entries.map((e) => e.atlas) };
+    const samples = entries.map((e) => e.sample);
+    const { runs, summary } = analyze(data, samples);
+    assert.equal(runs.length, count);
+    assert.equal(summary.length, 448);
+    for (const stat of summary) {
+      const shifts = runs.map((r) => r[stat.k].tv);
+      close(stat.mean, shifts.reduce((s, x) => s + x) / count);
+      assert.equal(stat.peak, shifts.indexOf(Math.max(...shifts)));
+      assert.equal(stat.flips, runs.filter((r) => r[stat.k].changed).length);
+    }
+    for (const [i, k] of baseline.trace.pair.entries()) {
+      closeVector(runs[0][k].probs, baseline.trace.probs[i], 1e-6);
+      for (const [j, e] of entries.entries())
+        closeVector(runs[j][k].probs, e.sweep['h' + (i + 3)].probs[0], 1e-6);
+    }
+    assert.throws(() => analyze(data, [...samples, samples[0]]));
+  }
+  assert.throws(() =>
+    analyze(
+      { layers: 28, heads: 16, runs: captures.map((e) => e.atlas) },
+      captures.map((e) => e.sample).reverse(),
+    ),
+  );
+});
+
+test('game atlas and pairs accept 1024 tokens including the last key, but no more', () => {
+  const [entry] = require('../deep-2.js');
+  const { heads } = require('../pairs-data.js');
+  const ids = Array.from({ length: 1024 }, (_, i) => i);
+  const bytes = Buffer.alloc(448 * 1024 * 4);
+  for (let i = 0; i < 448; i++) bytes.writeFloatLE(1, 4 * ((i + 1) * 1024 - 1));
+  const prompts = [{ ...entry.sample, ids }];
+  const atlas = {
+    layers: 28,
+    heads: 16,
+    runs: [{ ...entry.atlas, ids, attention: bytes.toString('base64') }],
+  };
+  const pairs = { heads, runs: [{ ...entry.pairs, ids }] };
+  const joint = require('../pairs-math.js').analyze;
+  const { runs } = analyze(atlas, prompts);
+  assert.equal(runs[0][447].attention[1023], 1);
+  assert.equal(joint(pairs, prompts, runs).all.length, 66);
+  ids.push(1024);
+  assert.throws(() => analyze(atlas, prompts), /input dimensions/);
+  assert.throws(() => joint(pairs, prompts, runs), /dimensions/);
+});
+
 test('recorded heads align with L14 sweep endpoints, sampled Q/K rows and all-head means', () => {
   const samples = require('../samples.js')[0];
   const data = require('../atlas-data.js');

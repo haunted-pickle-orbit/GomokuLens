@@ -1,5 +1,7 @@
 // Two single-head measurements can always be compared. Only recorded pairs get a joint row.
 function GomokuPairsView({
+  pairData,
+  inGame,
   id,
   T,
   put,
@@ -19,8 +21,8 @@ function GomokuPairsView({
   openSingle,
   download,
 }) {
-  const measured = GomokuPairsData.heads;
-  const pairs = GomokuPairsMath.analyze(GomokuPairsData, samples, runs);
+  const measured = pairData.heads;
+  const pairs = GomokuPairsMath.analyze(pairData, samples, runs);
   const styles = {
     stable: T('首选始终不变', 'Same throughout'),
     joint: T('仅一起关才改选', 'Only together'),
@@ -337,16 +339,40 @@ function GomokuPairsView({
   }
   function drawCases() {
     const { index, a, b } = state;
+    if (samples.length === 1) {
+      put('pairEight', scene(index) + ' · ' + T('双头实测', 'Joint runs'));
+      put(
+        'pairStats',
+        T(
+          '导出这一手 66 种组合的原始、单独关闭和同时关闭结果。',
+          'Export the original, both single-head trials and the joint trial for all 66 pairs.',
+        ),
+      );
+      return;
+    }
     const rows = samples.map((s, i) => trials(i, a, b));
-    put('pairEight', short(a) + ' × ' + short(b) + T(' 在 8 条输入上的表现', ' on eight inputs'));
+    put(
+      'pairEight',
+      short(a) +
+        ' × ' +
+        short(b) +
+        (inGame
+          ? T(' · 两种顺序对照', ' · Both orders')
+          : T(' 在 8 条输入上的表现', ' on eight inputs')),
+    );
     const count = rows.filter((q) => q.both?.changed).length;
     put(
       'pairStats',
       rows[0].both
-        ? T(
-            '一起关闭后有 ' + count + ' 条输入改选。点击一行切换棋局和候选顺序。',
-            'The joint run changes ' + count + ' of 8 picks. Select a row to switch inputs.',
-          )
+        ? inGame
+          ? T(
+              '两种顺序中有 ' + count + ' 种在同时关闭后改选。点击一行查看相应的选项顺序。',
+              'The joint run changes ' + count + ' of 2 picks. Select a row to switch orders.',
+            )
+          : T(
+              '一起关闭后有 ' + count + ' 条输入改选。点击一行切换棋局和候选顺序。',
+              'The joint run changes ' + count + ' of 8 picks. Select a row to switch inputs.',
+            )
         : T(
             '这对头只提供单独关闭的实测结果。',
             'Only the two single trials are available for this pair.',
@@ -355,7 +381,7 @@ function GomokuPairsView({
     const keys = ['base', 'first', 'second', 'both'];
     const cols = document.createElement('div');
     cols.append(
-      leaf(T('棋局 / 顺序', 'Board / order')),
+      leaf(inGame ? T('选项顺序', 'Order') : T('棋局 / 顺序', 'Board / order')),
       ...keys.map((key) => leaf(tagTrial(key, a, b))),
     );
     const body = id('pairCases');
@@ -364,7 +390,7 @@ function GomokuPairsView({
       const button = document.createElement('button');
       button.dataset.index = i;
       button.setAttribute('aria-pressed', index === i);
-      const label = leaf(scene(i).slice(0, 2) + ' · ' + order(i));
+      const label = leaf(inGame ? order(i) : scene(i).slice(0, 2) + ' · ' + order(i));
       button.title = scene(i) + ' · ' + order(i);
       button.append(
         label,
@@ -385,7 +411,7 @@ function GomokuPairsView({
   function csv() {
     const raw = [
       [
-        'board',
+        inGame ? 'moves' : 'board',
         'reordered',
         'layer_1',
         'head_1',
@@ -406,7 +432,7 @@ function GomokuPairsView({
       const s = samples[i],
         q = trials(i, a, b);
       raw.push([
-        1 + Math.floor(i / 2),
+        inGame ? s.moves.join(' ') : 1 + Math.floor(i / 2),
         i % 2,
         summary[a].layer,
         summary[a].head,
@@ -419,14 +445,21 @@ function GomokuPairsView({
         GomokuSearch.bestOf(results[i]).s,
       ]);
     }
-    download(raw, 'gomokulens-pairs-528.csv');
+    download(
+      raw,
+      'gomokulens-pairs-' +
+        (inGame ? 'move-' + (samples[0].moves.length + 1) + '-' : '') +
+        pairs.all.length +
+        '.csv',
+    );
   }
   initSelect(selects[0], 'a');
   initSelect(selects[1], 'b');
   initMatrix();
   for (const b of id('trials').children) b.onclick = () => update({ trial: b.dataset.trial });
-  for (const b of id('pairExamples').querySelectorAll('button'))
-    b.onclick = () => preset(b.dataset.example);
+  if (!inGame)
+    for (const b of id('pairExamples').querySelectorAll('button'))
+      b.onclick = () => preset(b.dataset.example);
   id('toFirst').onclick = () => openSingle(state.a);
   id('toSecond').onclick = () => openSingle(state.b);
   id('pairsCsv').onclick = csv;

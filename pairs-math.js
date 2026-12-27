@@ -1,7 +1,6 @@
 // Each row is a new measurement, with both heads off on the same prompt.
 const GomokuPairsMath = (() => {
-  const inputs = 8,
-    atlasSize = 28 * 16,
+  const atlasSize = 28 * 16,
     subsetSize = 12;
   const shape = (x, n) => Array.isArray(x) && x.length === n;
   const validHead = (k) => Number.isInteger(k) && k >= 0 && k < atlasSize;
@@ -23,7 +22,7 @@ const GomokuPairsMath = (() => {
     if (
       !shape(sample?.ids, n) ||
       n < 1 ||
-      n > 512 ||
+      n > 1024 ||
       !shape(run?.ids, n) ||
       !shape(run.opts, 3) ||
       !shape(sample.opts, 3) ||
@@ -72,7 +71,9 @@ const GomokuPairsMath = (() => {
   }
 
   function analyze(data, samples, runs) {
+    const inputs = samples?.length;
     if (
+      ![1, 2, 8].includes(inputs) ||
       !shape(data?.heads, subsetSize) ||
       !shape(data.runs, inputs) ||
       !shape(samples, inputs) ||

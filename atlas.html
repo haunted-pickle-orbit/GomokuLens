@@ -16,15 +16,18 @@
     <link rel="stylesheet" href="./atlas.css" />
     <link rel="stylesheet" href="./nav.css" />
     <link rel="stylesheet" href="./pairs.css" />
+    <link rel="stylesheet" href="./deep.css" />
     <script defer src="./samples.js"></script>
     <script defer src="./search.js"></script>
+    <script defer src="./lab.js"></script>
+    <script defer src="./deep.js"></script>
     <script defer src="./position.js"></script>
     <script defer src="./atlas-data.js"></script>
     <script defer src="./atlas-math.js"></script>
     <script defer src="./pairs-data.js"></script>
     <script defer src="./pairs-math.js"></script>
     <script defer src="./pairs.js"></script>
-    <script defer src="./atlas.js?v=7"></script>
+    <script defer src="./atlas.js?v=8"></script>
   </head>
   <body>
     <header>
@@ -46,6 +49,7 @@
         <div class="single-only">
           <h1 data-en="Which heads change White’s move?">关掉哪个注意力头会让白棋改选？</h1>
           <p
+            id="singleSource"
             data-en="Qwen3-Embedding-0.6B · 28 layers × 16 heads · 3,584 single-head interventions"
           >
             Qwen3-Embedding-0.6B　·　28 层 × 16 个头　·　3,584 次单头干预
@@ -55,7 +59,10 @@
           <h1 data-en="What changes when both heads are off?">
             两个注意力头一起关，白棋会改选吗？
           </h1>
-          <p data-en="Qwen3-Embedding-0.6B · 12 heads · 66 pairs × 8 inputs · 528 joint ablations">
+          <p
+            id="pairSource"
+            data-en="Qwen3-Embedding-0.6B · 12 heads · 66 pairs × 8 inputs · 528 joint ablations"
+          >
             Qwen3-Embedding-0.6B　·　12 个头　·　66 种组合 × 8 条输入　·　528 次双头干预
           </p>
         </div>
@@ -151,7 +158,7 @@
             <div class="switch" id="modes">
               <button data-mode="tv" data-en="Shift">概率变化</button>
               <button data-mode="token" data-en="Attention">词元权重</button>
-              <button data-mode="flips" data-en="Switches">改选次数</button>
+              <button id="flips" data-mode="flips" data-en="Switches">改选次数</button>
             </div>
           </div>
           <div class="row summary">
@@ -285,12 +292,14 @@
           每组固定同一条提示词和候选顺序。在各自的输出投影前，将两个头在所有位置的输出同时置零，再算完后续层。双头结果来自独立推理，不能靠两次单头的概率变化直接相加。
         </p>
         <p
+          id="pairMethod"
           data-en="Compare single-head effects for any two of the 448 heads. Joint runs cover only 12 selected heads. A dash means no measurement. Percentages describe a three-choice embedding readout, not the chance of winning."
         >
           448 个头可任选两个对照单独关闭的效果。共同关闭只测了其中 12
           个头两两组合的情况，未实测的格子用横线留空。概率来自嵌入模型在三个候选间的归一化分数，不代表五子棋胜率。
         </p>
         <p
+          id="pairScope"
           data-en="Four boards, each with two choice orders, give eight inputs. The colors describe which moves ranked first. These outcomes alone do not establish a general mechanism for the two heads."
         >
           四个棋局各取两种选项顺序，共 8
@@ -298,7 +307,7 @@
         </p>
       </details>
       <details class="single-only">
-        <summary data-en="How to read the measurements">如何理解这三个指标？</summary>
+        <summary data-en="How to read the measurements">如何理解图谱上的指标？</summary>
         <p
           data-en="Each row is a layer and each column a head. A dot means that removing this head changed the selected move on this input. Use the arrow keys to move through the grid."
         >
@@ -316,6 +325,7 @@
           词元权重是原模型在末位置分配给所选词元的注意力。干预时，在输出投影前将一个头在所有位置的输出置零，继续运行后续层。某个词元的权重高，不能单独说明这个头对落子的影响大。
         </p>
         <p
+          id="singleScope"
           data-en="Switches count changes of the top option on eight inputs, using four boards and two orders each. Colors use a linear scale from 0 to 8. Scores come from a three-letter embedding readout and do not measure win rates. Search follows the original two-ply rules."
         >
           改选次数统计四个棋局各两种选项顺序下，首选坐标改变的次数。颜色按 0 到 8
@@ -323,7 +333,7 @@
         </p>
       </details>
       <footer class="row">
-        <span>GomokuLens · v0.7</span
+        <span>GomokuLens · v0.8</span
         ><a
           href="https://github.com/haunted-pickle-orbit/GomokuLens/tree/main/experiments"
           data-en="Reproduce ↗"

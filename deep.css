@@ -1,0 +1,39 @@
+.deep-loading main {
+  display: none !important;
+}
+.deep-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  margin: 16px auto 0;
+  width: min(1140px, 94%);
+  color: #245b52;
+  background: #e4f4ef;
+  padding: 10px 14px;
+  border-radius: 9px;
+  font-size: 13px;
+}
+.deep-bar a {
+  font-weight: bold;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.deep-bar progress {
+  accent-color: #087e70;
+  flex: 1;
+  min-width: 80px;
+}
+.deep-bar button {
+  font-size: 13px;
+  padding: 5px 10px;
+}
+.deep-ready #results,
+.deep-ready #goto-matrix,
+.deep-ready #server-note,
+.deep-ready #d15-live,
+.deep-ready #d15-view,
+.deep-ready #d15-scenario,
+.deep-ready #duel15 > .details:last-of-type {
+  display: none !important;
+}

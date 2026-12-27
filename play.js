@@ -161,7 +161,7 @@ function initPlay() {
     nodes:'Nodes', cuts:'Cutoffs', time:'Time', how:'How are moves scored?',
     history:'Replay', prev:'Previous', next:'Next',
     branch:'Select a move or drag the slider under the board. Play a new move or ask White to reply from that position.',
-    records:'Import / Export', share:'Copy position link', close:'Close', numbers:'Move numbers', analyse:'Analyze position',
+    records:'Record TXT', share:'Copy position link', close:'Close', numbers:'Move numbers', analyse:'Analyze position',
     qwen:'Local Qwen · 3 choices', cancel:'Stop waiting',
     qwenHelp:'When enabled, the model chooses White’s move from three tactical candidates. Search scores are independent.',
     probNote:'Probabilities within these three options, not win rates.',
@@ -188,7 +188,8 @@ function initPlay() {
   el('board').setAttribute('aria-label', tr('十五路棋盘', '15 by 15 board'));
   el('scrub').setAttribute('aria-label', tr('复盘手数', 'Move index'));
   let history = [], cursor = 0, reports = [], preview = null, busy = false, job = 0;
-  let localKind = null, pending = null;
+  let localKind = null, pending = null, demo = false;
+  const record = GomokuRecord({parseRecord,coords,search,readProbe,lab:GomokuLab,math:GomokuReviewMath});
   el('qwen').checked = false;
   const localEnabled = () => Boolean(localKind && el('qwen').checked);
   async function checkLocal() {
@@ -201,10 +202,12 @@ function initPlay() {
       localKind = status.modelType;
       el('kind').textContent = localKind === 'causal' ? tr('生成模型','Causal') : tr('嵌入模型','Embedding');
       el('qwenControl').hidden = false;
+      if(params.get('qwen')==='1' && !demo) el('qwen').checked=true;
       render();
     } catch { /* A static server has no local model. */ }
   }
   function cancel() {
+    review.pause();
     job++;
     pending?.abort();
     pending = null;
@@ -231,13 +234,69 @@ function initPlay() {
     };
     return prefix + (detail[reason] || tr('无法读取棋谱。', 'Unable to read the record.'));
   }
-  function load(moves) {
+  function restore(saved, isDemo=false) {
     cancel();
+    review.reset();
+    history=saved.history;
+    reports=saved.reports;
+    demo=isDemo;
+    if(demo)el('numbers').checked=true;
+    go(saved.cursor);
+  }
+  const review=GomokuReplay({el,tr,en,params,coords,record,readProbe,search,restore,notify,
+    go:n=>go(n,true),
+    confirmReport(base){
+      if(!reports[base]?.list){
+        const old=reports[base];
+        reports[base]={...old,...search(history.slice(0,base),old?.depth??Number(el('depth').value),old?.prune??el('prune').checked)};
+      }
+      return reports[base];
+    },
+    async enrich(all){
+      if(busy||!localKind)return;
+      const targets=all?Array.from({length:Math.floor(history.length/2)},(_,i)=>1+2*i):[cursor-(cursor%2)-1];
+      const ids=targets.filter(i=>i>=1&&i<=221);
+      if(!ids.length)return;
+      preview=null;
+      const pair=review.pair();
+      const ticket=++job;
+      busy=true;
+      review.pause();
+      const controller=new AbortController();
+      pending=controller;
+      review.scanning=true;
+      let completed=0;
+      try{
+        render();
+        for(const base of ids){
+          el('scanProgress').textContent=(completed+1)+' / '+ids.length;
+          const data=await review.request(history.slice(0,base).map(coords),pair,controller,localKind);
+          if(ticket!==job)return;
+          const old=reports[base];
+          const rep=review.confirmReport(base);
+          if(!data.probe)throw Error('trace unavailable');
+          if(old?.playedBy==='model'&&old.model?.i!==data.model.i)rep.playedBy='record';
+          Object.assign(rep,data);
+          reports[base]=rep;
+          completed++;
+        }
+        notify(tr('已补算 '+completed+' 次白棋决策，棋谱未改动。','Recomputed '+completed+' White turns. Moves unchanged.'));
+      }catch{
+        if(ticket===job)notify(tr('本次已完成 '+completed+' 手。后续推理失败，棋谱未改动。','Completed '+completed+' turns. Inference stopped. Game unchanged.'),true);
+      }finally{
+        if(ticket===job){pending=null;busy=false;review.scanning=false;el('scanProgress').textContent='';render()}
+      }
+    }
+  });
+  function load(moves, wait = false) {
+    cancel();
+    review.reset();
+    demo = false;
     history = moves;
     reports = [];
     cursor = moves.length;
     preview = null;
-    if (cursor % 2 && !outcome(moves)) reply();
+    if (!wait && cursor % 2 && !outcome(moves)) reply();
     else render();
   }
   const squares = [];
@@ -264,10 +323,13 @@ function initPlay() {
   }
 
   function play(i) {
-    if (busy || preview || cursor % 2 || history.slice(0, cursor).includes(i)) return;
+    if (demo || busy || preview || cursor % 2 || history.slice(0, cursor).includes(i)) return;
     const current = history.slice(0, cursor);
     if (outcome(current)) return;
     notify('');
+    review.pause();
+    if(cursor<history.length||demo)review.reset();
+    demo=false;
     history = [...current, i];
     reports.length = cursor + 1;
     cursor++;
@@ -275,8 +337,24 @@ function initPlay() {
     else reply();
   }
 
-  function reply() {
+  let checked=false;
+  async function reply() {
     if (busy || !cursor) return;
+    if (!checked && params.get('qwen')==='1' && !localKind && cursor%2) {
+      const currentJob=++job;
+      busy=true;
+      render();
+      await ready;
+      checked=true;
+      if(currentJob!==job)return;
+      busy=false;
+      if(!localKind){
+        render();
+        notify(tr('本机模型未连接，可点击“让白棋应对”使用搜索。','Local model unavailable. Choose Play White for search.'),true);
+        return;
+      }
+    }
+    review.pause();
     const base = cursor % 2 ? cursor : cursor - 1;
     const position = history.slice(0, base);
     if (outcome(currentMoves())) return;
@@ -298,15 +376,8 @@ function initPlay() {
       if (ticket !== job) return;
       const result = search(position, Number(el('depth').value), el('prune').checked);
       if (useModel) {
-        const timeout = setTimeout(() => controller.abort(), 45000);
         try {
-          const moves = position.map(coords), opts = GomokuLab.shortlist(moves);
-          const res = await fetch('/api/probe', {
-            method:'POST', mode:'same-origin', redirect:'error', signal:controller.signal,
-            headers:{'Content-Type':'application/json'}, body:JSON.stringify({moves, opts})
-          });
-          if (!res.ok) throw Error('probe');
-          result.model = readProbe(await res.json(), moves, opts, localKind);
+          Object.assign(result,await review.request(position.map(coords),review.pair(),controller,localKind));
         } catch {
           if (ticket !== job) return;
           pending = null;
@@ -315,17 +386,22 @@ function initPlay() {
             'No valid model result. White has not moved. Retry or turn off Qwen and choose Play White.'), true);
           render();
           return;
-        } finally { clearTimeout(timeout); }
+        }
         if (ticket !== job) return;
         pending = null;
       }
       if (cursor % 2) {
+        result.playedBy=useModel?'model':'search';
+        if (base < history.length || demo) review.reset();
+        demo=false;
         reports.length = base + 1;
         history = [...position, result.model?.i ?? result.list[0].i];
         cursor++;
       } else {
         // Reanalyze the last position without rewriting who actually moved.
         result.model = reports[base]?.model;
+        result.probe = reports[base]?.probe;
+        result.playedBy = reports[base]?.playedBy;
       }
       reports[base] = result;
       busy = false;
@@ -333,8 +409,8 @@ function initPlay() {
     }, 45);
   }
 
-  function go(n) {
-    cancel();
+  function go(n, fromReview=false) {
+    if(!fromReview||busy)cancel();
     notify('');
     preview = null;
     cursor = Math.max(0, Math.min(n, history.length));
@@ -344,19 +420,26 @@ function initPlay() {
   function render() {
     const current = history.slice(0, cursor);
     const reportAt = cursor % 2 ? cursor : cursor - 1;
-    const report = busy || cursor % 2 === 1 ? null : reports[reportAt];
+    const report = busy || cursor % 2 === 1 || cursor===0? null : review.confirmReport(reportAt);
     const end = outcome(current);
     const displayed = preview ? [...history.slice(0, reportAt), ...preview.path] : current;
     const visibleWin = outcome(displayed);
-    const canPlay = !busy && !preview && !end && !(cursor % 2);
+    const canPlay = !demo && !busy && !preview && !end && !(cursor % 2);
     el('language').href = linkFor(location.href, current, !en);
     el('fork').hidden = busy || Boolean(preview) || cursor === history.length;
     el('latest').disabled = busy || cursor === history.length;
     const qwen = localEnabled();
-    el('cancelProbe').hidden = !pending;
-    el('qwen').disabled = busy && !pending;
+    el('cancelProbe').hidden = !pending || review.scanning;
+    el('qwen').disabled = busy && (!pending || review.scanning);
     document.querySelector('[data-i=heading]').textContent = qwen ? tr('与本地 Qwen 对弈','Play against local Qwen') : tr('与搜索算法对弈','Play against Minimax');
     document.querySelector('[data-i=machine]').textContent = qwen ? tr('Qwen · 白棋','Qwen · White') : tr('搜索 · 白棋','Search · White');
+    document.querySelector('[data-i=human]').textContent=demo?tr('黑棋','Black'):tr('你 · 黑棋','You · Black');
+    if(demo){
+      document.querySelector('[data-i=heading]').textContent=tr('逐手复盘 · Qwen 实测对局','Replay · Recorded Qwen game');
+      document.querySelector('[data-i=machine]').textContent=tr('实测 Qwen · 白棋','Qwen · White');
+      el('language').href='./play.html?game=1&at='+cursor+'&tab='+review.tab()+(en?'':'&lang=en');
+    }
+    document.querySelector('[data-i=rule]').textContent=demo?tr('每次白棋应手都保留了模型输出和搜索结果。点击轨迹查看任一手。','Each White move includes model data and a search reference. Select any turn.'):tr('你执黑先行。自由五子棋，横、竖或斜向连成五子及以上即胜。','You play Black. Five or more in a row wins.');
     el('lab').hidden = !localKind || busy || Boolean(preview) || reportAt < 1 || reportAt > 221 || (Boolean(end) && cursor % 2 === 1);
     if (!el('lab').hidden) {
       const data = current.slice(0, reportAt).map(coords).join(',');
@@ -367,9 +450,11 @@ function initPlay() {
     }
     for (const id of ['records', 'share']) el(id).disabled = busy || Boolean(preview);
     el('status').textContent = preview ? tr('模拟路线', 'Projected line')
+      : review.scanning ? tr('正在补算对局…','Computing review…')
       : pending ? tr('等待本地 Qwen…', 'Waiting for Qwen…')
       : busy ? tr('白棋正在搜索…', 'White is searching…')
       : end ? (end.winner === 1 ? tr('白棋获胜','White wins') : end.winner === -1 ? tr('黑棋获胜','Black wins') : tr('和棋','Draw'))
+      : demo && cursor<history.length ? tr('实测复盘','Recorded game')
       : cursor % 2 ? tr('等待白棋应对','White to move') : tr('轮到你 · 黑棋','Your turn · Black');
     el('turn').textContent = tr('第 ' + cursor + ' 手', 'Move ' + cursor) + (cursor ? ' · ' + coords(current.at(-1)) : '');
     el('previewNote').hidden = !preview;
@@ -426,7 +511,7 @@ function initPlay() {
     el('modelScores').replaceChildren();
     el('modelDecision').textContent = '';
     if (model) {
-      el('modelDecision').textContent = tr('Qwen 落子 ','Qwen played ') + coords(model.i);
+      el('modelDecision').textContent = tr('Qwen 首选 ','Qwen pick ') + coords(model.i);
       model.probs.forEach((v,i) => {
         const option = document.createElement('span');
         option.className = model.best === i ? 'best' : '';
@@ -455,12 +540,14 @@ function initPlay() {
       path.textContent = arrow ? '→ ' + arrow : '';
       val.textContent = v;
       b.append(label,path,val);
-      b.onclick = () => {preview = preview === row ? null : row; render()};
+      b.onclick = () => {review.pause();preview = preview === row ? null : row; render()};
       el('choices').append(b);
     });
+    review.render({history,reports,cursor,report,busy,preview,localKind,demo});
   }
   el('undo').onclick = () => {
     const n = cursor - (cursor % 2 ? 1 : 2);
+    review.reset();demo=false;
     history.length = n;
     reports.length = n + 1;
     go(n);
@@ -470,8 +557,10 @@ function initPlay() {
   el('latest').onclick = () => go(history.length);
   el('cancelProbe').onclick = () => {
     if (!pending) return;
+    const scanning=review.scanning;
+    review.scanning=false;el('scanProgress').textContent='';
     go(cursor);
-    notify(tr('已取消等待，白棋尚未落子。','Stopped waiting. White has not moved.'));
+    notify(scanning?tr('已停止补算，保留已完成的记录。','Stopped. Completed measurements are kept.'):tr('已取消等待，白棋尚未落子。','Stopped waiting. White has not moved.'));
   };
   el('qwen').onchange = () => {
     if (pending) el('cancelProbe').click();
@@ -480,6 +569,7 @@ function initPlay() {
   el('numbers').onchange = render;
   el('branch').onclick = () => {
     if (cursor % 2) return reply();
+    review.reset();demo=false;
     history = currentMoves();
     reports.length = cursor + 1;
     render();
@@ -489,7 +579,7 @@ function initPlay() {
   el('back').onclick = () => go(cursor);
   el('restart').onclick = () => {notify(''); load([])};
   el('share').onclick = async () => {
-    const value = linkFor(location.href, currentMoves(), en);
+    const value = demo ? linkFor(location.href,[],en).replace('?moves=', '?game=1&at='+cursor+'&tab='+review.tab()) : linkFor(location.href, currentMoves(), en);
     try {
       await navigator.clipboard.writeText(value);
       notify(location.protocol === 'file:'
@@ -505,6 +595,7 @@ function initPlay() {
   const input = el('recordInput');
   const message = el('recordMessage');
   el('records').onclick = () => {
+    review.pause();
     input.value = currentMoves().map(coords).join(' ');
     message.textContent = '';
     el('recordDialog').showModal();
@@ -558,12 +649,15 @@ function initPlay() {
   el('import').onclick = () => useText('load');
   el('copyRecord').onclick = () => useText('copy');
   el('export').onclick = () => useText('download');
+  const ready = checkLocal();
   try {
     if (params.getAll('moves').length > 1) throw new Error('repeated');
-    load(parseRecord(params.get('moves') || ''));
+    if(params.get('game')==='1' && !params.has('moves')){
+      load([]);
+      review.demo();
+    }else load(parseRecord(params.get('moves') || ''), params.get('pause')==='1');
   } catch (error) {
     load([]);
     notify(fault(error), true);
   }
-  checkLocal();
 }

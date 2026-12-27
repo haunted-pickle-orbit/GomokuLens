@@ -9,10 +9,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 if __package__:
-    from . import infer
+    from . import infer, trace_capture, trace_scan
     from .qkv import capture, group_index
 else:
     import infer
+    import trace_capture
+    import trace_scan
     from qkv import capture, group_index
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -23,6 +25,9 @@ STATIC = frozenset((
     "sweep.html", "sweep.js", "sweep.css", "sweep-data.js", "sweep-math.js",
     "atlas.html", "atlas.css", "atlas.js", "atlas-data.js", "atlas-math.js", "position.js", "nav.css",
     "pairs.js", "pairs.css", "pairs-math.js", "pairs-data.js",
+    "review.js", "review.css", "review-math.js", "review-record.js", "game-sample.js",
+    "trace-panel.js", "trace-panel.css", "deep.js", "deep.css",
+    *(f"deep-{turn}.js" for turn in range(2, 15, 2)),
     *(f"qkv-data/{i:02d}.js" for i in range(32)),
 ))
 MIME = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
@@ -33,8 +38,10 @@ MAX_QKV_TOKENS = 512
 
 def validate(body):
     """Check every move in order, including wins before the end of the history."""
-    if not isinstance(body, dict) or set(body) - {"qkv"} != {"moves", "opts"}:
-        raise ValueError("Expected moves, opts and optional qkv")
+    if not isinstance(body, dict) or set(body) - {"qkv", "trace"} != {"moves", "opts"}:
+        raise ValueError("Expected moves, opts and optional qkv or trace")
+    if "trace" in body:
+        trace_capture.check_pair(body["trace"])
     if not isinstance(body.get("qkv", False), bool):
         raise ValueError("qkv must be a boolean")
     moves, opts = body["moves"], body["opts"]
@@ -65,6 +72,13 @@ def validate(body):
     return moves, opts
 
 
+def validate_scan(body):
+    if not isinstance(body, dict) or set(body) != {"moves", "opts", "part", "start"}:
+        raise ValueError("Expected moves, opts, part and start")
+    trace_scan.check(body["part"], body["start"])
+    return validate(dict(moves=body["moves"], opts=body["opts"]))
+
+
 def qkv_limit(config, length):
     """Heads 3 and 4 (one-based) must use the same key/value head."""
     if length > MAX_QKV_TOKENS:
@@ -80,7 +94,7 @@ def qkv_limit(config, length):
 
 
 class Readout:
-    """Load once, then evaluate one validated position per forward pass."""
+    """Load once, then evaluate each position with optional independent interventions."""
     def __init__(self, args):
         import torch
         torch.set_float32_matmul_precision("highest")
@@ -99,31 +113,40 @@ class Readout:
     def encode(self, text):
         return self.tok.encode(text, add_special_tokens=False)
 
-    def __call__(self, moves, opts, *, qkv=False):
+    def logits(self, out):
         import torch
+        if self.model_type == "causal":
+            return out.logits[0, -1, self.answer_ids]
+        weights = self.model.get_input_embeddings().weight[self.answer_ids]
+        return torch.mv(weights, out.last_hidden_state[0, -1])
+
+    def prepare(self, moves, opts):
         prompt = infer.build_prompt(moves, opts)
         ids = self.encode(prompt)
-        if len(ids) > min(1024, self.model.config.max_position_embeddings):
+        if len(ids) > min(trace_capture.TOKEN_LIMIT, self.model.config.max_position_embeddings):
             raise ValueError("Position exceeds the context limit")
         if any(self.encode(prompt + k) != ids + [v] for k, v in zip("ABC", self.answer_ids)):
             raise ValueError("Answer letter merges with the prompt")
+        return prompt, ids
+
+    def __call__(self, moves, opts, *, qkv=False, trace=None):
+        import torch
+        if trace is not None:
+            trace_capture.check_pair(trace)
+        prompt, ids = self.prepare(moves, opts)
         skip = qkv_limit(self.model.config, len(ids)) if qkv else None
         with torch.inference_mode():
             kwargs = dict(input_ids=torch.tensor([ids], device=self.device),
                           output_attentions=True, output_hidden_states=True, use_cache=False)
             context = nullcontext()
+            backbone = self.model.model if self.model_type == "causal" else self.model
             if qkv and not skip:
-                backbone = self.model.model if self.model_type == "causal" else self.model
                 context = capture(backbone, self.layers)
             if self.model_type == "causal":
                 kwargs["logits_to_keep"] = 1
             with context as record:
                 out = self.model(**kwargs)
-            if self.model_type == "causal":
-                logits = out.logits[0, -1, self.answer_ids]
-            else:
-                weights = self.model.get_input_embeddings().weight[self.answer_ids]
-                logits = torch.mv(weights, out.last_hidden_state[0, -1])
+            logits = self.logits(out)
             vectors = torch.stack([out.hidden_states[i][0, -1, :24] for i in [0, *self.layers]])
             att = torch.stack([out.attentions[i-1][0, :, -1, :].mean(0) for i in self.layers])
             if not torch.allclose(att.sum(-1), torch.ones(3, device=self.device), atol=1e-5):
@@ -139,6 +162,23 @@ class Readout:
                 result["qkvSkipped"] = skip
             elif qkv:
                 result["qkv"] = record.export(ids)
+            if trace is not None:
+                reason = trace_capture.limit(backbone.config, len(ids))
+                if reason:
+                    result["traceSkipped"] = reason
+                else:
+                    try:
+                        data = trace_capture.baseline(backbone, out, trace)
+                        # Release full [layers, heads, n, n] attention before rerunning.
+                        del out, record
+                        kwargs.update(output_attentions=False, output_hidden_states=False)
+                        data["probs"] = trace_capture.interventions(
+                            backbone, trace, lambda: self.logits(self.model(**kwargs)))
+                        result["trace"] = data
+                    except (AssertionError, AttributeError, IndexError, RuntimeError,
+                            TypeError, ValueError) as exc:
+                        print("Trace unavailable:", type(exc).__name__, flush=True)
+                        result["traceSkipped"] = "capture_failed"
             return result
 
 
@@ -197,7 +237,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.allowed():
             return
-        if self.path != "/api/probe":
+        if self.path not in ("/api/probe", "/api/scan"):
             return self.reply(404, {"error": "Not found"})
         if (len(self.headers.get_all("Content-Type", [])) != 1
                 or self.headers.get_content_type() != "application/json"):
@@ -213,14 +253,21 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, RecursionError):
             return self.reply(400, {"error": "Invalid UTF-8 JSON"})
         try:
-            moves, opts = validate(body)
+            scan = self.path == "/api/scan"
+            moves, opts = validate_scan(body) if scan else validate(body)
         except ValueError as exc:
             return self.reply(400, {"error": str(exc)})
         if not self.server.busy.acquire(blocking=False):
             return self.reply(429, {"error": "Model busy"})
         try:
-            result = self.server.readout(moves, opts, qkv=body.get("qkv", False))
+            if scan:
+                result = trace_scan.scan(self.server.readout, moves, opts, body["part"], body["start"])
+            else:
+                args = {key: body[key] for key in ("qkv", "trace") if key in body}
+                result = self.server.readout(moves, opts, **args)
             payload = json.dumps(result, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        except trace_scan.ScanUnavailable as exc:
+            return self.reply(422, {"error": str(exc)})
         except Exception as exc:
             print("Inference failed:", type(exc).__name__, flush=True)
             return self.reply(500, {"error": "Local inference failed"})
@@ -257,7 +304,7 @@ def main():
         try:
             if args.open_browser:
                 import webbrowser
-                webbrowser.open(f"http://127.0.0.1:{server.server_port}/play.html")
+                webbrowser.open(f"http://127.0.0.1:{server.server_port}/play.html?qwen=1&tab=qkv")
             server.serve_forever()
         except KeyboardInterrupt:
             pass

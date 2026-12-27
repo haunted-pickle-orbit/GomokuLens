@@ -351,6 +351,12 @@ footer a:hover {
 #top {
   color: var(--mint);
 }
+.game-atlas #tokens,
+.game-atlas #pairTokens {
+  max-height: 20rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 #tokens {
   display: flex;
   flex-wrap: wrap;

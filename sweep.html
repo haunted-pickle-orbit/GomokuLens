@@ -13,14 +13,17 @@
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23087e70'/%3E%3Ccircle cx='10' cy='10' r='6' fill='white'/%3E%3Ccircle cx='22' cy='22' r='6' fill='%23202d2b'/%3E%3C/svg%3E"
     />
     <link rel="stylesheet" href="./lens.css" />
-    <link rel="stylesheet" href="./sweep.css" />
+    <link rel="stylesheet" href="./sweep.css?v=8" />
     <link rel="stylesheet" href="./nav.css" />
+    <link rel="stylesheet" href="./deep.css" />
     <script defer src="./samples.js"></script>
     <script defer src="./search.js"></script>
+    <script defer src="./lab.js"></script>
+    <script defer src="./deep.js"></script>
     <script defer src="./sweep-data.js"></script>
-    <script defer src="./sweep-math.js"></script>
-    <script defer src="./position.js"></script>
-    <script defer src="./sweep.js?v=6"></script>
+    <script defer src="./sweep-math.js?v=8"></script>
+    <script defer src="./position.js?v=8"></script>
+    <script defer src="./sweep.js?v=8"></script>
   </head>
   <body>
     <header>
@@ -43,7 +46,10 @@
           <h1 data-en="Will White switch moves if we turn down one head?">
             减弱一个注意力头，白棋会改选吗？
           </h1>
-          <p data-en="Qwen3-Embedding-0.6B · Layer 14 · 21 recorded runs per setting">
+          <p
+            id="sweepOrigin"
+            data-en="Qwen3-Embedding-0.6B · Layer 14 · 21 recorded runs per setting"
+          >
             Qwen3-Embedding-0.6B　·　第 14 层　·　每组 21 次实测
           </p>
         </div>
@@ -72,7 +78,7 @@
           <div class="key">
             <span data-en="● Model pick">● 模型首选</span
             ><span data-en="□ Search pick">□ 搜索首选</span
-            ><span data-en="15 × 15 crop">15 路局部</span>
+            ><span id="sweepSize" data-en="15 × 15 crop">15 路局部</span>
           </div>
           <div id="result" role="status"><strong id="move"></strong><span id="why"></span></div>
           <div class="links"><button id="reply"></button><a id="handoff"></a></div>
@@ -147,7 +153,7 @@
       </section>
       <section class="overview">
         <div class="row">
-          <h2 data-en="Which inputs change the pick?">哪些输入会改变首选？</h2>
+          <h2 id="sweepSummary" data-en="Which inputs change the pick?">哪些输入会改变首选？</h2>
           <div class="tools">
             <button id="share" data-en="Copy link">复制实验链接</button
             ><button id="export" data-en="This series · CSV ↓">本组数据 CSV ↓</button>
@@ -159,6 +165,7 @@
       <details>
         <summary data-en="How the experiment works">这个实验是怎么做的？</summary>
         <p
+          id="sweepMethod"
           data-en="In each run we multiply one head’s output at every token by the same factor, after attention aggregation and before the output projection. We keep the prompt and other heads at this layer fixed, run the remaining layers and project the final state onto the A/B/C embeddings."
         >
           每次只改第 14 层的一个头。所有词元完成 V
@@ -173,13 +180,14 @@
           页展示缩放前的头输出，其中的单词元遮罩只重算一行。
         </p>
         <p
+          id="sweepSearch"
           data-en="Search evaluates the same three white moves against all legal black replies using the two-ply lab rules. It is independent of the intervention. These four positions cannot establish general playing strength."
         >
           搜索使用决策对照页的两步规则。白棋只选三个候选点，黑棋遍历合法应手。搜索结果独立于模型干预。四个局面无法衡量模型的整体棋力。
         </p>
       </details>
       <footer class="row">
-        <span>GomokuLens · v0.7</span
+        <span>GomokuLens · v0.8</span
         ><a
           href="https://github.com/haunted-pickle-orbit/GomokuLens/tree/main/experiments"
           data-en="Reproduce ↗"

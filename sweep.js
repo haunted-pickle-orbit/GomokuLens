@@ -1,5 +1,5 @@
 // A recorded intervention is selected by input, head and retention. No interpolated predictions.
-(() => {
+(async () => {
   'use strict';
   const id = (name) => document.getElementById(name);
   const set = (name, text) => {
@@ -16,12 +16,70 @@
     id('lang').lang = 'zh-CN';
     id('play').href = './play.html?lang=en';
   }
-  const data = GomokuSweepData;
-  const samples = GomokuSamples[0];
+  const deep = params.has('game') || params.has('position');
+  const source = params.has('position') ? 'position' : 'game';
+  if (deep) {
+    id('case').hidden = true;
+    id('swap').parentElement.hidden = true;
+    id('cases').hidden = true;
+    set('sweepOrigin', T('正在载入本手数据…', 'Loading this move…'));
+    set('sweepSummary', T('本手实验', 'This move'));
+    set('sweepSize', T('15 路全盘', '15 × 15 board'));
+  }
+  const records = deep ? await GomokuDeep.load('sweep') : null;
+  if (deep && !records) return;
+  const samples = deep ? records.map((entry) => entry.sample) : GomokuSamples[0];
   const { search, bestOf, WIN } = GomokuSearch;
-  const groups = samples.map((sample, k) =>
-    [3, 4].map((h) => GomokuSweepMath.series(data, sample, k, h)),
-  );
+  let groups;
+  try {
+    if (deep) {
+      if (![1, 2].includes(records.length)) throw Error('Invalid candidate orders');
+      for (const sample of samples) {
+        GomokuLab.boardFor(sample.moves, sample.opts);
+        if (
+          sample.moves.join(',') !== samples[0].moves.join(',') ||
+          !sample.opts.every((move) => samples[0].opts.includes(move))
+        )
+          throw Error('Inconsistent board or candidates');
+      }
+    }
+    groups = samples.map((sample, k) =>
+      [3, 4].map((h) =>
+        deep
+          ? GomokuSweepMath.forMove(records[k], h)
+          : GomokuSweepMath.series(GomokuSweepData, sample, k, h),
+      ),
+    );
+  } catch (error) {
+    if (!deep) throw error;
+    set(
+      'sweepOrigin',
+      T('当前棋局的干预数据无法核对。', 'Cannot verify the intervention data for this move.'),
+    );
+    for (const el of document.querySelectorAll('.lab,.overview,.heading .tools,main details'))
+      el.hidden = true;
+    return;
+  }
+  if (deep) {
+    const move = samples[0].moves.length + 1;
+    id('swap').parentElement.hidden = records.length === 1;
+    set(
+      'sweepOrigin',
+      T(
+        '白棋第 ' + move + ' 手 · 第 14 层 · 每组 21 次实测',
+        'White move ' + move + ' · Layer 14 · 21 measured runs per head',
+      ),
+    );
+    if (samples[0].modelType === 'causal')
+      id('sweepMethod').textContent = T(
+        '每次只改第 14 层的一个头。所有位置的输出在投影前乘同一系数，再运行后续层并读取 A、B、C 的模型分数。',
+        'Scale one layer-14 head at all positions before the output projection. The remaining layers and language model head produce the A/B/C scores.',
+      );
+    id('sweepSearch').textContent = T(
+      '搜索独立比较本手的三个白棋候选和黑棋的合法应手。',
+      'Search independently evaluates these three White moves against legal Black replies.',
+    );
+  }
   const { names, colors } = GomokuPosition;
   const pct = (x) => (100 * x).toFixed(2) + '%';
   const fmt = (x) => (x === 0 ? '0' : Math.abs(x) < 0.0001 ? x.toExponential(2) : x.toFixed(5));
@@ -29,9 +87,12 @@
     const x = Number(params.get(name));
     return params.has(name) && Number.isInteger(x) && x >= 0 && x < n ? x : fallback;
   };
-  let index = 2 * (Math.max(1, num('p', 5, 2)) - 1) + Number(params.get('swap') === '1');
+  let index =
+    (deep ? 0 : 2 * (Math.max(1, num('p', 5, 2)) - 1)) +
+    Number(samples.length > 1 && params.get('swap') === '1');
   let head = num('head', 5, 4) === 3 ? 3 : 4;
-  let step = data.scale.indexOf(num('keep', 101, 100));
+  const keep = num('keep', 101, 100);
+  let step = groups[index][head - 3].points.findIndex((p) => p.scale === keep);
   if (step < 0) step = 20;
   let dim = num('dim', 128, -1),
     sample,
@@ -43,20 +104,22 @@
   function homeUrl() {
     const url = new URL('./index.html', location.href);
     if (en) url.searchParams.set('lang', 'en');
-    url.searchParams.set('p', 1 + Math.floor(index / 2));
+    if (deep) url.searchParams.set(source, params.get(source));
+    else url.searchParams.set('p', 1 + Math.floor(index / 2));
     url.searchParams.set('swap', index % 2);
     return url;
   }
   function sync() {
     const url = new URL(location.href);
     const fields = {
-      p: 1 + Math.floor(index / 2),
       swap: index % 2,
       head,
       keep: run.points[step].scale,
       dim,
       reply: withReply ? 1 : 0,
     };
+    if (deep) url.searchParams.delete('p');
+    else fields.p = 1 + Math.floor(index / 2);
     for (const [k, value] of Object.entries(fields)) url.searchParams.set(k, value);
     if (location.protocol !== 'file:') history.replaceState(null, '', url);
     const lang = new URL(url);
@@ -64,6 +127,7 @@
     id('lang').href = lang.href;
     const back = homeUrl();
     id('home').href = back.href;
+    if (deep) document.querySelector('nav .brand').href = back.href;
     const atlas = new URL('./atlas.html', location.href);
     atlas.search = back.search;
     atlas.searchParams.set('layer', 14);
@@ -171,7 +235,12 @@
                   '三个候选的两步评分相同，搜索按坐标选点。',
                   'The three search scores tie. Coordinate order breaks the tie.',
                 )
-              : T('白棋挡住了黑棋的直接威胁。', 'White blocks the immediate threat.'),
+              : rows.some((r) => r.v === -WIN)
+                ? T('白棋挡住了黑棋的直接威胁。', 'White blocks the immediate threat.')
+                : T(
+                    '黑棋最佳应手为 ' + entry.reply + '，两步后未分胜负。',
+                    'Best reply for Black is ' + entry.reply + '. The game remains open.',
+                  ),
     );
     set(
       'compactMove',
@@ -201,7 +270,7 @@
         return `<tr class="${c === pick ? 'picked' : ''}"><th scope="row"><b style="color:${colors[c]}">${names[c]}</b> ${s} ${c === pick ? '●' : ''}</th><td>${pct(base.probs[c])}</td><td>${pct(point.probs[c])}</td><td>${delta > 0 ? '+' : ''}${delta.toFixed(2)}</td><td>${point.logits[c].toFixed(3)}</td></tr>`;
       })
       .join('');
-    GomokuPosition.draw({ mount: id('board'), sample, rows, pick, withReply, T });
+    GomokuPosition.draw({ mount: id('board'), sample, rows, pick, withReply, T, full: deep });
     plot();
     signal();
     sync();
@@ -371,8 +440,11 @@
     const r = id('chart').getBoundingClientRect();
     go(20 - Math.round(((e.clientX - r.left - 39) * 20) / (r.width - 58)));
   };
-  id('case').onchange = (e) => load(e.target.selectedIndex * 2 + (index % 2), head, step);
-  id('swap').onchange = () => load(index ^ 1, head, step);
+  if (!deep)
+    id('case').onchange = (e) => load(e.target.selectedIndex * 2 + (index % 2), head, step);
+  id('swap').onchange = () => {
+    if (samples.length > 1) load(index ^ 1, head, step);
+  };
   for (const [k, b] of Array.from(id('heads').children).entries())
     b.onclick = () => load(index, k + 3, step);
   id('dim').oninput = (e) => {
@@ -420,11 +492,12 @@
         'prob_C',
         'pick',
         'search',
+        ...(deep ? ['moves'] : []),
       ],
     ];
     for (const p of run.points.slice().reverse())
       csv.push([
-        Math.floor(index / 2) + 1,
+        deep ? source + '-' + (sample.moves.length + 1) : Math.floor(index / 2) + 1,
         index % 2,
         14,
         head,
@@ -434,6 +507,7 @@
         ...p.probs,
         sample.opts[p.pick],
         optimal.s,
+        ...(deep ? [sample.moves.join(' ')] : []),
       ]);
     const link = document.createElement('a');
     link.href = URL.createObjectURL(
@@ -441,11 +515,25 @@
         type: 'text/csv;charset=utf-8',
       }),
     );
-    link.download = 'gomokulens-run-' + index + '-L14-H' + head + '.csv';
+    link.download =
+      'gomokulens-run-' +
+      (deep ? source + '-' + (sample.moves.length + 1) + '-order-' : '') +
+      index +
+      '-L14-H' +
+      head +
+      '.csv';
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 1500);
   };
-  overview();
+  if (deep)
+    set(
+      'summary',
+      T(
+        '导出当前棋局、选项顺序与所选注意力头的全部 21 个实测点。',
+        'Export all 21 measurements for this position, order and head.',
+      ),
+    );
+  else overview();
   withReply = params.get('reply') === '1';
   load(index, head, step, true);
   let lastWidth;
