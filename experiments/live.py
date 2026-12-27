@@ -4,28 +4,35 @@ import json
 import os
 import re
 import threading
+from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 if __package__:
     from . import infer
+    from .qkv import capture, group_index
 else:
     import infer
+    from qkv import capture, group_index
 
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = frozenset((
     "index.html", "lens.css", "lens.js", "play.html", "play.css",
-    "play.js", "search.js", "samples.js", "lab.js",
+    "play.js", "search.js", "samples.js", "lab.js", "qkv.js", "qkv.css", "qkv-math.js",
+    *(f"qkv-data/{i:02d}.js" for i in range(32)),
 ))
 MIME = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
 POINT = re.compile(r"[A-O](?:[1-9]|1[0-5])")
 MAX_BYTES = 4096
+MAX_QKV_TOKENS = 512
 
 
 def validate(body):
     """Check every move in order, including wins before the end of the history."""
-    if not isinstance(body, dict) or set(body) != {"moves", "opts"}:
-        raise ValueError("Expected moves and opts only")
+    if not isinstance(body, dict) or set(body) - {"qkv"} != {"moves", "opts"}:
+        raise ValueError("Expected moves, opts and optional qkv")
+    if not isinstance(body.get("qkv", False), bool):
+        raise ValueError("qkv must be a boolean")
     moves, opts = body["moves"], body["opts"]
     if not isinstance(moves, list) or len(moves) > 221 or len(moves) % 2 != 1:
         raise ValueError("Expected 1 to 221 moves with White to play")
@@ -54,6 +61,20 @@ def validate(body):
     return moves, opts
 
 
+def qkv_limit(config, length):
+    """Heads 3 and 4 (one-based) must use the same key/value head."""
+    if length > MAX_QKV_TOKENS:
+        return "token_limit"
+    if (getattr(config, "use_sliding_window", False)
+            or "sliding_attention" in (getattr(config, "layer_types", None) or ())):
+        return "unsupported_attention"
+    try:
+        group_index(config)
+    except ValueError:
+        return "unsupported_heads"
+    return None
+
+
 class Readout:
     """Load once, then evaluate one validated position per forward pass."""
     def __init__(self, args):
@@ -74,7 +95,7 @@ class Readout:
     def encode(self, text):
         return self.tok.encode(text, add_special_tokens=False)
 
-    def __call__(self, moves, opts):
+    def __call__(self, moves, opts, *, qkv=False):
         import torch
         prompt = infer.build_prompt(moves, opts)
         ids = self.encode(prompt)
@@ -82,27 +103,39 @@ class Readout:
             raise ValueError("Position exceeds the context limit")
         if any(self.encode(prompt + k) != ids + [v] for k, v in zip("ABC", self.answer_ids)):
             raise ValueError("Answer letter merges with the prompt")
+        skip = qkv_limit(self.model.config, len(ids)) if qkv else None
         with torch.inference_mode():
             kwargs = dict(input_ids=torch.tensor([ids], device=self.device),
                           output_attentions=True, output_hidden_states=True, use_cache=False)
+            context = nullcontext()
+            if qkv and not skip:
+                backbone = self.model.model if self.model_type == "causal" else self.model
+                context = capture(backbone, self.layers)
             if self.model_type == "causal":
-                out = self.model(**kwargs, logits_to_keep=1)
+                kwargs["logits_to_keep"] = 1
+            with context as record:
+                out = self.model(**kwargs)
+            if self.model_type == "causal":
                 logits = out.logits[0, -1, self.answer_ids]
             else:
-                out = self.model(**kwargs)
                 weights = self.model.get_input_embeddings().weight[self.answer_ids]
                 logits = torch.mv(weights, out.last_hidden_state[0, -1])
             vectors = torch.stack([out.hidden_states[i][0, -1, :24] for i in [0, *self.layers]])
             att = torch.stack([out.attentions[i-1][0, :, -1, :].mean(0) for i in self.layers])
             if not torch.allclose(att.sum(-1), torch.ones(3, device=self.device), atol=1e-5):
                 raise RuntimeError("Invalid attention normalization")
-            return dict(
+            result = dict(
                 moves=moves, opts=opts, prompt=prompt, tokens=infer.token_strings(self.tok, ids, prompt),
                 ids=ids, attn=att.tolist(), logits=logits.tolist(), probs=logits.softmax(0).tolist(),
                 answerIds=self.answer_ids, vectors=vectors.tolist(), modelType=self.model_type,
                 layers=self.layers, heads=self.model.config.num_attention_heads,
                 dim=self.model.config.hidden_size,
             )
+            if skip:
+                result["qkvSkipped"] = skip
+            elif qkv:
+                result["qkv"] = record.export(ids)
+            return result
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -153,7 +186,7 @@ class Handler(BaseHTTPRequestHandler):
         if not path.startswith("/") or name not in STATIC:
             return self.reply(404, {"error": "Not found"})
         file = ROOT / name
-        if file.is_symlink() or not file.is_file() or file.resolve().parent != ROOT:
+        if file.is_symlink() or not file.is_file() or file.resolve() != file:
             return self.reply(404, {"error": "Not found"})
         self.reply(200, file.read_bytes(), MIME[file.suffix])
 
@@ -182,7 +215,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.server.busy.acquire(blocking=False):
             return self.reply(429, {"error": "Model busy"})
         try:
-            result = self.server.readout(moves, opts)
+            result = self.server.readout(moves, opts, qkv=body.get("qkv", False))
             payload = json.dumps(result, ensure_ascii=False, allow_nan=False).encode("utf-8")
         except Exception as exc:
             print("Inference failed:", type(exc).__name__, flush=True)

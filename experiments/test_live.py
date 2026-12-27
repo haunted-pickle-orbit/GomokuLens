@@ -3,6 +3,7 @@ import http.client
 import json
 import threading
 import unittest
+from types import SimpleNamespace
 
 if __package__:
     from . import live
@@ -13,8 +14,29 @@ else:
 class Stub:
     model_type = "embedding"
 
-    def __call__(self, moves, opts):
-        return {"moves": moves, "opts": opts}
+    def __call__(self, moves, opts, *, qkv=False):
+        output = {"moves": moves, "opts": opts}
+        if qkv:
+            output["qkv"] = {"heads": [3, 4]}
+        return output
+
+
+class TestCaptureLimits(unittest.TestCase):
+    def test_limits(self):
+        config = SimpleNamespace(num_attention_heads=16, num_key_value_heads=8)
+        self.assertIsNone(live.qkv_limit(config, 512))
+        self.assertEqual(live.qkv_limit(config, 513), "token_limit")
+        config.num_key_value_heads = 16
+        self.assertEqual(live.qkv_limit(config, 71), "unsupported_heads")
+        config.num_attention_heads = 3
+        self.assertEqual(live.qkv_limit(config, 71), "unsupported_heads")
+        config.layer_types = ["sliding_attention"]
+        self.assertEqual(live.qkv_limit(config, 71), "unsupported_attention")
+
+    def test_assets(self):
+        self.assertEqual({p for p in live.STATIC if "/" in p},
+                         {f"qkv-data/{i:02d}.js" for i in range(32)})
+        self.assertTrue({"qkv.js", "qkv.css", "qkv-math.js"} <= live.STATIC)
 
 
 class TestServer(unittest.TestCase):
@@ -69,8 +91,23 @@ class TestServer(unittest.TestCase):
         self.assertEqual(json.loads(payload), {"ready": True, "modelType": "embedding"})
         self.assertEqual(self.send(path="/?lang=en")[0], 200)
         self.assertEqual(self.send(path="/play.html?moves=F8,E8")[0], 200)
-        for url in ["/README.md", "/experiments/live.py", "/.git/config", "/../index.html"]:
+        for url in ["/README.md", "/experiments/live.py", "/.git/config", "/../index.html",
+                    "/qkv-data/32.js", "/qkv-data/1.js", "/qkv-data/01.json",
+                    "/qkv-data/../samples.js", "/qkv-data/%2e%2e/samples.js"]:
             self.assertEqual(self.send(path=url)[0], 404)
+        for name in ("qkv.js", "qkv.css", "qkv-math.js", "qkv-data/00.js", "qkv-data/31.js"):
+            file = live.ROOT / name
+            if file.is_file():
+                self.assertEqual(self.send(path="/" + name), (200, file.read_bytes()))
+
+    def test_optional_capture(self):
+        for value in [None, 0, 1, "true", [], {}]:
+            self.assertEqual(self.post(dict(self.position, qkv=value))[0], 400)
+        self.assertEqual(self.post(dict(self.position, extra=True))[0], 400)
+        self.assertEqual(json.loads(self.post(dict(self.position, qkv=False))[1]), self.position)
+        status, data = self.post(dict(self.position, qkv=True))
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(data)["qkv"]["heads"], [3, 4])
 
     def test_limits(self):
         for key, bad in [("Origin", "null"), ("Origin", "https://example.org"),

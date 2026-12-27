@@ -232,7 +232,7 @@
     if (j < 0) return;
     focus.replaceChildren();
     const b = document.createElement('b');
-    b.textContent = '#' + (j + 1) + '「' + d.tokens[j] + '」 · ID ' + d.ids[j];
+    b.textContent = '#' + j + '「' + d.tokens[j] + '」 · ID ' + d.ids[j];
     focus.append(b);
     d.attn.forEach((weights, k) => {
       const t = document.createElement('span');
@@ -240,6 +240,13 @@
       if (layer === k) t.className = 'ai strong';
       focus.append(t);
     });
+    if (view < 4 || (view === 5 && d.qkv)) {
+      const link = document.createElement('a');
+      link.href = '#qkv';
+      link.textContent = T('查看这列的 QKV ↓', 'Inspect this key in QKV ↓');
+      link.onclick = () => GomokuQKV.focusKey(j);
+      focus.append(link);
+    }
   }
   let shareUrl = '';
   const summary = GomokuLab.summary(views);
@@ -393,7 +400,7 @@
             redirect: 'error',
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ moves, opts: choices }),
+            body: JSON.stringify({ moves, opts: choices, qkv: true }),
             signal: AbortSignal.timeout(90000),
           });
           if (!res.ok) throw Error('probe');
@@ -473,7 +480,8 @@
     const stone = (id, white, trial) => {
       const [x, y] = xy(key(id)),
         r = unit * 0.404;
-      if (x < unit || x > unit * (sizeOfGrid + 0.01) || y < unit || y > 11.01 * unit) return '';
+      if (x < unit || x > unit * (sizeOfGrid + 0.01) || y < unit || y > (sizeOfGrid + 0.01) * unit)
+        return '';
       return (
         '<circle cx="' +
         x +
@@ -831,6 +839,7 @@
         .querySelectorAll('button')
         .forEach((el, k) => el.setAttribute('aria-pressed', k === tokenIndex));
       tokenInfo();
+      if (tokenIndex >= 0) GomokuQKV.focusKey(tokenIndex);
     };
     const top = v
       .map((x, i) => ({ x, i }))
@@ -842,6 +851,19 @@
     el('layer')
       .querySelectorAll('button')
       .forEach((b, i) => b.setAttribute('aria-pressed', i === layer));
+    GomokuQKV.set({
+      d,
+      view,
+      scene,
+      swap,
+      layer,
+      save,
+      changeLayer(i) {
+        layer = i;
+        attention();
+        save();
+      },
+    });
   }
   const result = (t) => t.opts[t.probs.indexOf(Math.max(...t.probs))];
   function paintTrial() {
@@ -972,9 +994,10 @@
     url.searchParams.set('move', preview);
     url.searchParams.set('layer', layer);
     url.searchParams.set('half', Number(!reply && preview >= 0));
+    GomokuQKV.appendParams(url);
     shareUrl =
       location.protocol === 'file:'
-        ? 'https://haunted-pickle-orbit.github.io/GomokuLens/' + url.search
+        ? 'https://haunted-pickle-orbit.github.io/GomokuLens/' + url.search + url.hash
         : url.href;
     if (location.protocol !== 'file:') history.replaceState(null, '', url);
     url.searchParams.set('lang', en ? 'zh' : 'en');

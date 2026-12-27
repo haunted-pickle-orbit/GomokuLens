@@ -42,6 +42,31 @@ python experiments/infer.py --help
 
 默认使用可用的 CUDA 设备，其他情况下使用 CPU。可通过 `--device cpu` 或 `--device cuda` 指定。计算使用 float32、显式注意力、评估模式和完整提示词，不使用聊天模板、采样或 KV 缓存。较大的模型可能需要更多内存。不同硬件和库版本可能导致浮点结果略有差异。
 
+## 复现 QKV
+
+在项目根目录运行以下命令。使用上文的固定模型和依赖，第一条命令需要一个未存放同名数据的目录。第二条命令只把数据打包到指定目录。省略 `--out` 会更新网站的 `qkv-data/`。
+
+```sh
+python experiments/qkv.py --output-dir runs/qkv
+python experiments/pack_qkv.py runs/qkv --out runs/browser-qkv
+node --test tests/qkv.test.cjs
+```
+
+[捕获脚本](qkv.py) 依照现有 32 条实验记录的提示词和干预条件重新推理，核对词元 ID、三个候选分数、每个位置的注意力和输出投影的输入。文件按原局、旋转、镜像、干预的顺序排列，每组 8 个文件。第 01 号文件对应第一局交换顺序后的输入。打包数据保存第 1、14、28 层的两个查询头与一组共享 K、V，具体编码见[本机接口](LIVE.md)。
+
+[浏览器计算](../qkv-math.js)与模型使用相同的因果遮罩。对查询位置 $i$ 和读取位置 $j$，先计算 $s_{ij}=Q_i\cdot K_j/\sqrt{128}$。若 $j>i$，将该分数设为 $-\infty$。可见位置的权重和头输出为
+
+$
+w_{ij}=\frac{\exp(s_{ij}-m_i)}{\sum_{k=0}^i\exp(s_{ik}-m_i)},\qquad
+O_i=\sum_{j=0}^i w_{ij} V_j,\qquad m_i=\max_{k\le i}s_{ik}.
+$
+
+减去行最大值能避免指数溢出，分子与分母同时缩放，权重保持不变。第 3、4 个查询头都使用第 2 组 K、V。Q 和 K 取归一化及旋转位置编码后的向量，V 取值投影输出。位置和维度从 0 开始，模型层与头从 1 开始。
+
+在[关闭 L14 H3 的实验](https://haunted-pickle-orbit.github.io/GomokuLens/?view=3&head=3&layer=1#qkv)中，第 14 层的矩阵和色条展示干预前的值。程序在加权求和后、输出投影前才将 H3 的整个输出向量置零。与原局比较时，这一层的 Q、K、V 仍相同，第 28 层的向量已经改变。
+
+[Node 测试](../tests/qkv.test.cjs)核验网站内置数据的 13,248 行注意力及部分 GPU 参考值。上面的测试命令读取仓库中的 `qkv-data/`，不会切换到 `runs/browser-qkv/`。普通的八条 JSON 导入文件只含汇总值。要查看新棋局的向量，可运行[本机实时服务](LIVE.md)。
+
 ## 运行
 
 每次运行会写入一个新的 JSON 文件。脚本拒绝覆盖已有文件。下面的命令各自独立，输出放在项目目录之外。

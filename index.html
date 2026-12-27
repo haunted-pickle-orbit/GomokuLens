@@ -16,6 +16,9 @@
     <script defer src="./samples.js"></script>
     <script defer src="./search.js"></script>
     <script defer src="./lab.js"></script>
+    <link rel="stylesheet" href="./qkv.css" />
+    <script defer src="./qkv-math.js"></script>
+    <script defer src="./qkv.js"></script>
     <script defer src="./lens.js"></script>
   </head>
   <body>
@@ -26,6 +29,7 @@
         >
         <strong aria-current="page">决策对照</strong>
         <a id="play" href="./play.html">人机对弈</a>
+        <a href="#qkv" id="jump-qkv">QKV</a>
         <a id="goto-matrix" href="#results">实验结果</a
         ><a id="lang" href="?lang=en" lang="en">English</a>
         <a class="github" href="https://github.com/haunted-pickle-orbit/GomokuLens">GitHub ↗</a>
@@ -140,6 +144,7 @@
           <div class="small" id="d15-meaning"></div>
         </section>
       </div>
+      <section id="qkv" aria-label="QKV"></section>
       <section id="results">
         <div class="duo">
           <h2 id="summary-heading"></h2>
@@ -175,7 +180,7 @@
       </details>
       <p id="server-note"></p>
       <footer class="duo">
-        <span>GomokuLens · v0.2</span
+        <span>GomokuLens · v0.3</span
         ><a href="https://github.com/haunted-pickle-orbit/GomokuLens/tree/main/experiments"
           >复现实验 ↗</a
         >
